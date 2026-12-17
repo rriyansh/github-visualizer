@@ -47,6 +47,12 @@ export function layoutGraph(repo, paths = []) {
   return { root, byPath, rows, maxX: (root.span - 1) * 66, maxY };
 }
 
+export function cursorZoomFactor(delta, mode=0, height=0) {
+  const unit=mode===1?16:mode===2?height:1;
+  const pixels=delta*unit;
+  return Number.isFinite(pixels)?Math.exp(clamp(-pixels*.0028,-.8,.8)):1;
+}
+
 export function createGraph(container, { onSelect } = {}) {
   const doc = container.ownerDocument;
   const win = doc.defaultView;
@@ -90,8 +96,8 @@ export function createGraph(container, { onSelect } = {}) {
     listener(b, 'click', action);
     toolbar.append(b);
   }
-  button('−', 'Zoom out', () => zoom(1 / 1.3));
-  button('+', 'Zoom in', () => zoom(1.3));
+  button('−', 'Zoom out', () => zoom(1 / 1.45));
+  button('+', 'Zoom in', () => zoom(1.45));
   button('Fit', 'Fit full repository', () => fit());
   shell.append(canvas, toolbar, badge, status);
   container.replaceChildren(shell);
@@ -105,7 +111,7 @@ export function createGraph(container, { onSelect } = {}) {
   }
   function zoom(factor, pivotX = w / 2, pivotY = h / 2) {
     cameraMode = 'manual';
-    const s = clamp(level.s * factor, zoomFloor, 2.8);
+    const s = clamp(level.s * factor, zoomFloor, 4.2);
     const ratio = s / level.s;
     move({ x: pivotX - (pivotX - level.x) * ratio, y: pivotY - (pivotY - level.y) * ratio, s });
   }
@@ -154,8 +160,9 @@ export function createGraph(container, { onSelect } = {}) {
   const observer = new win.ResizeObserver(resize);
   observer.observe(shell);
   function badgeText(node) {
-    badge.textContent = node?.name || '';
-    badge.title = node?.path || node?.name || '';
+    badge.hidden = !node || node.kind === 'root';
+    badge.textContent = badge.hidden ? '' : node.name;
+    badge.title = badge.hidden ? '' : node.path;
   }
 
   function draw() {
@@ -194,7 +201,7 @@ export function createGraph(container, { onSelect } = {}) {
         const r = radius(n, s);
         dots[n.kind].moveTo(nx + r, rowY);
         dots[n.kind].arc(nx, rowY, r, 0, Math.PI * 2);
-        if (n.kind === 'root' || n === cursor || n === selected || n === hover || (s >= 0.56 && n.kind === 'folder') || s >= 0.81) labels.push({ n, nx, ny: rowY, r });
+        if (n.kind !== 'root' && (n === cursor || n === selected || n === hover || (s >= 0.56 && n.kind === 'folder') || s >= 0.81)) labels.push({ n, nx, ny: rowY, r });
       }
     }
     ctx.lineWidth = s < 0.2 ? 0.6 : 1;
@@ -262,7 +269,7 @@ export function createGraph(container, { onSelect } = {}) {
     if (!node) return false;
     cursor = node;
     cameraMode = 'focus';
-    const s = clamp(Math.max(level.s, 1.12), zoomFloor, 2.1);
+    const s = clamp(Math.max(level.s, 1.12), zoomFloor, 4.2);
     badgeText(node);
     status.textContent = (node.path || node.name) + ', ' + node.kind;
     move({ x: w / 2 - node.x * s, y: h / 2 - node.y * s, s }, animate);
@@ -278,8 +285,8 @@ export function createGraph(container, { onSelect } = {}) {
   listener(canvas, 'wheel', e => {
     if (!model) return;
     e.preventDefault();
-    const p = point(e), unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? h : 1;
-    zoom(Math.exp(clamp(-e.deltaY * unit * .0016, -.6, .6)), p.x, p.y);
+    const p = point(e);
+    zoom(cursorZoomFactor(e.deltaY,e.deltaMode,h), p.x, p.y);
   }, { passive: false });
   function pair() {
     const [a, b] = [...fingers.values()];
@@ -335,8 +342,8 @@ export function createGraph(container, { onSelect } = {}) {
       case 'ArrowLeft': locate(siblings[idx - 1] || n); break;
       case 'ArrowRight': locate(siblings[idx + 1] || n); break;
       case ' ': case 'Enter': select(n); break;
-      case '+': case '=': zoom(1.3); break;
-      case '-': zoom(1 / 1.3); break;
+      case '+': case '=': zoom(1.45); break;
+      case '-': zoom(1 / 1.45); break;
       case 'Home': cursor = hover = null; badgeText(selected); fit(); break;
       default: return;
     }

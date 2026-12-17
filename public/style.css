@@ -17,3 +17,25 @@
   .menu .glass:hover .menu-icon-files .file-back{animation-delay:.18s}
 }
 @keyframes draw-files{from{stroke-dashoffset:1;opacity:0}to{stroke-dashoffset:0;opacity:1}}
+.map-stage{min-width:0;--map-height:clamp(28rem,70svh,51rem);background:radial-gradient(ellipse at 50% 22%,#f7fdff,#dbf0fa 85%)}
+.map-modes{display:flex;justify-content:center;align-items:center;gap:.55rem;padding:.85rem .45rem;flex-wrap:wrap}
+.map-modes button[aria-pressed=true]{color:#123d58;background:#c2e5f7;box-shadow:0 0 0 1px #8ebdd5,inset 0 1px 2px #fff}
+.map-stage .graph{min-height:var(--map-height);max-height:none}
+.structure-scroll{height:var(--map-height);overflow:auto;overscroll-behavior-y:contain;scrollbar-gutter:stable;padding:0 clamp(.65rem,3vw,2.5rem) 1.4rem}
+.structure-list{list-style:none;margin:0 auto;padding:0;max-width:40rem}
+.structure-item{--indent:clamp(.5rem,2.5vw,1.65rem);position:relative;margin-inline-start:calc(var(--depth)*var(--indent));padding:.25rem 0;min-width:0}
+.structure-item:before{content:"";position:absolute;inset-block:-.25rem;inset-inline-start:calc(-1*var(--indent)/2);border-inline-start:1px solid #8db9ce;pointer-events:none}
+.structure-item:after{content:"";position:absolute;inset-inline-start:calc(-1*var(--indent)/2);width:calc(var(--indent)/2);top:50%;border-top:1px solid #8db9ce;pointer-events:none}
+.structure-scroll[data-mode=tree] .structure-item:before,.structure-scroll[data-mode=tree] .structure-item:after{opacity:.48}
+.structure-node{position:relative;display:flex;align-items:center;text-align:left;gap:.55rem;width:100%;min-width:0;padding:.5rem .65rem;color:#1c4660;background:#f5fbffe8;border:1px solid #c5e0ed;border-radius:.7rem;overflow-wrap:anywhere;font-size:.85rem}
+.structure-node[data-kind=folder]{font-weight:700;background:#e1f2fb}
+.structure-node:is(button):hover,.structure-node[aria-current=true]{background:#cceafa}
+.structure-glyph{display:inline-flex;color:#296c8c;flex:none}
+.structure-chevron{margin-inline-start:auto}
+.structure-more{display:flex;margin:1rem auto 0}
+.menu-icon-contributions svg{stroke:none}
+.contribution-icon-level-0{fill:#d1e4ea}.contribution-icon-level-1{fill:#a1dcb4}.contribution-icon-level-2{fill:#6ac68b}.contribution-icon-level-3{fill:#309652}.contribution-icon-level-4{fill:#146a31}
+.menu .glass:is(:focus-visible,:active) .menu-icon-contributions rect{animation:tile-in .34s ease both;animation-delay:calc(var(--step)*18ms)}
+@media(hover:hover){.menu .glass:hover .menu-icon-contributions rect{animation:tile-in .34s ease both;animation-delay:calc(var(--step)*18ms)}}
+@keyframes tile-in{from{opacity:.25;transform:translateY(1.5px)}to{opacity:1;transform:none}}
+@media(max-width:800px){.map-stage{--map-height:clamp(19rem,53svh,32rem)}}

@@ -14,7 +14,7 @@ Open **http://127.0.0.1:3000/**. No npm dependency install, Docker, database, lo
 
 ## What you can do
 
-- Replay a repository in a zoomable, top-down file map. Click a node or find a file by name, then use First, Previous, Next, or Latest to focus its changes.
+- Switch between the cursor-zoomable **Diagram**, the progressive-scroll **Flowchart**, and the collapsible **File Tree**. Each view reflects the selected commit. Click a file to inspect it, then use First, Previous, Next, or Latest to navigate its changes.
 - Inspect source at a specific commit and see authors and added/deleted line counts. Binary files, symlinks, and oversized text files are not previewed.
 - See the public owner profile and a GitHub-style UTC heatmap for the imported repository history, not the owner's global profile.
 - Read the repository guide in English, Hinglish, Chinese, French, Russian or Spanish. The guide uses README and file-path evidence; it is not a code audit.

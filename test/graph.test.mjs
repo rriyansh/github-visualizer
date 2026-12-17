@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutGraph } from '../public/graph.mjs';
+import { layoutGraph, cursorZoomFactor } from '../public/graph.mjs';
 
 test('normalizes GitHub tree entries into connected, deterministic hierarchy', () => {
   const paths = [{path:'src',type:'tree'}, {path:'src/main.js',type:'blob'}, 'docs/', 'src/lib/main.js', 'test/main.js', 'src/main.js', 'README.md'];
@@ -31,4 +31,12 @@ test('handles very deep paths without recursion and centers an empty graph', () 
   const empty = layoutGraph('team/empty');
   assert.equal(empty.rows.length, 1);
   assert.equal(empty.maxX, 0);
+});
+
+test('cursor zoom is quick, bounded and normalizes wheel units', () => {
+  assert.ok(cursorZoomFactor(-120)>1.39);
+  assert.equal(cursorZoomFactor(-1,1),cursorZoomFactor(-16));
+  assert.equal(cursorZoomFactor(-1,2,300),cursorZoomFactor(-300));
+  assert.equal(cursorZoomFactor(-1e6),Math.exp(.8));
+  assert.equal(cursorZoomFactor(NaN),1);
 });

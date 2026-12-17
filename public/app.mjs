@@ -1,4 +1,5 @@
 import {createGraph} from './graph.mjs';
+import {createStructure} from './structure.mjs';
 import {contributionCalendar,buildGuide,buildAiContext,isSafeContextPath,GUIDE_LOCALES} from './insights.mjs';
 
 const $ = id => document.getElementById(id);
@@ -13,19 +14,21 @@ const dateFormat=new Intl.DateTimeFormat('en',{dateStyle:'medium',timeZone:'UTC'
 const shaOk=s=>typeof s==='string'&&/^[a-f\d]{40}$/i.test(s);
 const repoInput=/^(?:https:\/\/(?:www\.)?github\.com\/)?([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
 const mark='<svg class="mark" aria-hidden="true" viewBox="0 0 16 16"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.22.49-2.69-1.07-2.69-1.07-.36-.92-.88-1.17-.88-1.17-.72-.49.06-.48.06-.48.8.06 1.22.82 1.22.82.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.67 7.67 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.31c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg>';
-$('gh').innerHTML=mark;$('info-logo').innerHTML=mark;
+$('info-logo').innerHTML=mark;
 const labels={files:'Files',contributions:'Contributions',guide:'Guide',source:'Source code'};
 const icons={
   files:'<path pathLength="1" class="file-outline" d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path pathLength="1" class="file-fold" d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path pathLength="1" class="file-back" d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/>',
-  contributions:'<path pathLength="1" d="M3 3h5v5H3zM10 3h5v5h-5zM17 3h4v5h-4zM3 10h5v5H3zM10 10h5v5h-5zM17 10h4v5h-4zM3 17h5v4H3z"/>',
+  contributions:[0,1,2,1,3,4,0,2,4,1,3,2].map((level,i)=>'<rect width="4" height="4" rx=".8" x="'+(1+i%4*5.8)+'" y="'+(4+Math.floor(i/4)*6)+'" class="contribution-icon-level-'+level+'" style="--step:'+i+'"/>').join(''),
   guide:'<path pathLength="1" d="M2 5q5-2 10 2 5-4 10-2v14q-5-2-10 2-5-4-10-2zM12 7v14"/>'
 };
 const icon=key=>{const node=element('span','','menu-icon menu-icon-'+key);node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';return node;};
-let data, graph, frame=0, selected='', view='menu', back='menu', query='', filtered=false, cap=80;
+let data, graph, mapMode='diagram', frame=0, selected='', view='menu', back='menu', query='', filtered=false, cap=80;
 let dateChoice='', year, locale='en', started=false, timer, noticeTimer, activeImport=false, refreshing=false, epoch=0;
 const snapshots=new Map(), portraits=new Map();
 let portraitRequested='',portraitTimer;
 const head=()=>data.commits[frame];
+const structure=createStructure($('structure'),selectFile);
+const repoUrl=()=>safeUrl(data.meta.url,'github.com')||'https://github.com/'+data.meta.repo;
 const author=c=>typeof c.author==='string'? c.author : (c.author?.name||c.author?.login||'Unknown author');
 const day=c=>dateFormat.format(new Date(c.date));
 function safeUrl(value,host){
@@ -86,7 +89,8 @@ function paths(){
 }
 function sync(focus=false){
   const files=paths();if(selected&&!files.includes(selected))files.push(selected);
-  graph?.render({repo:data.meta.repo,paths:files,selected});if(focus&&selected)graph?.focus(selected);
+  if(mapMode==='diagram'){graph?.render({repo:data.meta.repo,paths:files,selected});if(focus&&selected)graph?.focus(selected);}
+  else structure.render(mapMode,files,selected);
   $('timeline').value=String(frame);$('timeline').setAttribute('aria-valuetext','Commit '+(frame+1)+' of '+data.commits.length);
   $('play-meta').hidden=!started;
   if(started)renderPlayMeta(head());
@@ -120,16 +124,24 @@ function show(name){view=name;if(name!=='source')selected='';sync();render();}
 function selectFile(path){
   stop();if(view!=='source')back=view;selected=path;view='source';sync(true);render();
 }
+function changeMap(mode){
+  mapMode=mode;$('graph').hidden=mode!=='diagram';$('structure').hidden=mode==='diagram';
+  for(const control of $('map-modes').querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.mode===mode));
+  if(data)sync();
+}
+$('map-modes').addEventListener('click',event=>{
+  const mode=event.target.closest('button')?.dataset.mode;if(mode)changeMap(mode);
+});
 function setup(snapshot,pinned){
   data=hydrate(snapshot);frame=data.commits.length-1;selected='';view='menu';started=false;dateChoice='';year=undefined;
   if(shaOk(pinned)){const i=data.commits.findIndex(c=>c.sha===pinned);if(i>=0)frame=i;else notify('Shared commit is outside this replay window.');}
   $('workspace').hidden=false;$('landing').hidden=true;$('timeline').max=String(data.commits.length-1);
   const owner=data.meta.owner||{}, ownerName=owner.login||data.meta.repo.split('/')[0];
-  $('gh').href=safeUrl(data.meta.url,'github.com')||'https://github.com/'+data.meta.repo;
+  structure.reset();
   $('owner-link').textContent=ownerName;$('owner-link').href=safeUrl(owner.url,'github.com')||'https://github.com/'+encodeURIComponent(ownerName);
   $('bio').textContent=owner.bio||'';
   const avatar=safeUrl(owner.avatarUrl,'avatars.githubusercontent.com');$('avatar').hidden=!avatar;if(avatar)$('avatar').src=avatar;
-  graph?.destroy();graph=createGraph($('graph'),{onSelect:selectFile});sync();render();
+  graph?.destroy();graph=createGraph($('graph'),{onSelect:selectFile});changeMap('diagram');render();
   if(data.truncated)notify('Showing the latest available default-branch history.');
 }
 async function submit(raw,pinned){
@@ -192,7 +204,7 @@ function sourcePanel(page,revision){
   const path=selected,sha=head().sha;
   page.append(element('h4',path,'source-title'));
   if(shaOk(sha)){
-    const anchor=element('a','','glass');anchor.href=$('gh').href.replace(/\/$/,'')+'/blob/'+sha+'/'+path.split('/').map(encodeURIComponent).join('/');
+    const anchor=element('a','','glass');anchor.href=repoUrl().replace(/\/$/,'')+'/blob/'+sha+'/'+path.split('/').map(encodeURIComponent).join('/');
     anchor.target='_blank';anchor.rel='noopener noreferrer';anchor.innerHTML=mark+'<span>Open</span>';anchor.setAttribute('aria-label','Open file on GitHub');page.append(anchor);
   }
   const content=element('div','Loading exact source…','quiet');content.setAttribute('role','status');page.append(content);
@@ -276,11 +288,11 @@ $('copy-ai').onclick=async()=>{
   const sha=head().sha;if(!shaOk(sha))return;
   const all=paths().filter(isSafeContextPath), meta=guideMeta();
   const candidates=[...new Set([selected,'package.json','pyproject.toml','go.mod','Cargo.toml','src/index.js','src/main.ts','main.py','app.py'].filter(p=>all.includes(p)))].slice(0,3);
-  const read=async p=>p?exact(p,sha).catch(()=>null):null;$('copy-ai').disabled=true;
+  const read=async p=>p?exact(p,sha).catch(()=>null):null;const action=$('copy-ai');action.disabled=true;action.setAttribute('aria-busy','true');
   try{
     await clipboard(Promise.all([read(readmePath(all)),...candidates.map(read)]).then(([doc,...files])=>buildAiContext(meta,{sha,readme:doc?.content,files:files.filter(Boolean),paths:all})));
-    notify('AI context copied.');
-  }catch{notify('Could not copy AI context.');}finally{$('copy-ai').disabled=false;}
+    action.classList.add('copied');setTimeout(()=>action.classList.remove('copied'),1300);notify('AI context copied.');
+  }catch{notify('Could not copy AI context.');}finally{action.disabled=false;action.removeAttribute('aria-busy');}
 };
 $('load-form').onsubmit=event=>{event.preventDefault();void submit($('repo').value);};
 $('home').onclick=()=>{stop();clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();};
