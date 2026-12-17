@@ -1,0 +1,108 @@
+@property --glass-edge-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: -75deg;
+}
+@property --glass-light-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: -45deg;
+}
+
+/* Scope the supplied glass treatment to app buttons, not the document or input fields. */
+.workspace button.glass,.landing #visualize {
+  --glass-ease:cubic-bezier(.25,1,.5,1);
+  --glass-time:400ms;
+  position:relative;
+  isolation:isolate;
+  border:1px solid #d5d5d5;
+  border-radius:999px;
+  background:linear-gradient(-75deg,#fff5,#fff9,#fff5),linear-gradient(#f6f6f6bf,#ffffffe8);
+  color:#242424;
+  box-shadow:inset 0 1px 2px #0000000d,inset 0 -2px 2px #fffc,0 4px 5px -3px #0005,0 0 2px 2px #fff9 inset;
+  -webkit-backdrop-filter:blur(3px);
+  backdrop-filter:blur(3px);
+  transition:transform var(--glass-time) var(--glass-ease),box-shadow var(--glass-time) var(--glass-ease),backdrop-filter var(--glass-time) var(--glass-ease);
+}
+.workspace button.glass::before,.landing #visualize::before {
+  content:"";
+  pointer-events:none;
+  position:absolute;
+  inset:1px;
+  z-index:-1;
+  border-radius:inherit;
+  --glass-light-angle:-45deg;
+  background:linear-gradient(var(--glass-light-angle,-45deg),transparent 33%,#fff 47%,#fff8 50%,transparent 58%) 0% 50%/210% 190% no-repeat;
+  transition:background-position 500ms var(--glass-ease),--glass-light-angle 500ms var(--glass-ease);
+}
+@supports (mask-composite:exclude) {
+  .workspace button.glass::after,.landing #visualize::after {
+    content:"";
+    pointer-events:none;
+    position:absolute;
+    inset:-1px;
+    border-radius:inherit;
+    padding:1px;
+    --glass-edge-angle:-75deg;
+    background:conic-gradient(from var(--glass-edge-angle,-75deg),#0004,transparent 7% 40%,#0005 50%,transparent 61% 94%,#0004),linear-gradient(#fff9,#fff8);
+    mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
+    mask-composite:exclude;
+    transition:--glass-edge-angle 500ms ease;
+  }
+}
+.workspace button.glass:focus-visible,.landing #visualize:focus-visible{outline:2px solid #282828;outline-offset:3px}
+.workspace button.glass:focus-visible::before,.landing #visualize:focus-visible::before{background-position:27% 50%}
+@media (hover:hover) {
+  .workspace button.glass:hover:not(:disabled),.landing #visualize:hover:not(:disabled){
+    transform:scale(.975);
+    -webkit-backdrop-filter:blur(1px);
+    backdrop-filter:blur(1px);
+    box-shadow:inset 0 1px 2px #0000000d,inset 0 -2px 2px #fffc,0 3px 4px -2px #0005;
+  }
+  .workspace button.glass:hover:not(:disabled)::before,.landing #visualize:hover:not(:disabled)::before{background-position:27% 50%}
+  .workspace button.glass:hover:not(:disabled)::after,.landing #visualize:hover:not(:disabled)::after{--glass-edge-angle:-125deg}
+}
+.workspace button.glass:active:not(:disabled),.landing #visualize:active:not(:disabled){
+  transform:perspective(450px) rotateX(19deg) scale(.98);
+  box-shadow:inset 0 2px 3px #0002,inset 0 -1px 2px #fff,0 2px 3px -2px #0005;
+}
+.workspace button.glass:active:not(:disabled)::before,.landing #visualize:active:not(:disabled)::before{background-position:54% 18%;--glass-light-angle:-15deg}
+.workspace button.glass:active:not(:disabled)::after,.landing #visualize:active:not(:disabled)::after{--glass-edge-angle:-75deg}
+.workspace .map-modes button[aria-pressed=true]{background:linear-gradient(-75deg,#fff5,#fff9,#fff5),linear-gradient(#e5e5e5,#f9f9f9);border-color:#bcbcbc}
+.landing #visualize[aria-busy=true],.workspace #copy-ai[aria-busy=true]{cursor:progress}
+.workspace .graph-tool{min-width:42px;min-height:42px;padding-inline:.64rem}
+@media (hover:none) and (pointer:coarse) {
+  .workspace button.glass,.landing #visualize{min-height:44px}
+  .workspace button.glass:active:not(:disabled),.landing #visualize:active:not(:disabled){transform:scale(.975)}
+  .workspace button.glass:active:not(:disabled)::before,.landing #visualize:active:not(:disabled)::before{--glass-light-angle:-45deg}
+}
+@media (prefers-reduced-motion:reduce) {
+  .workspace button.glass,.landing #visualize,.workspace button.glass::before,.landing #visualize::before,.workspace button.glass::after,.landing #visualize::after{transition:none!important}
+  .workspace button.glass:is(:hover,:active),.landing #visualize:is(:hover,:active){transform:none!important}
+}
+
+/* White UI, with color retained only for identity and activity. */
+.workspace .brand{color:#663bab}
+@supports (background-clip:text) or (-webkit-background-clip:text) {
+  .workspace .brand{
+    background:linear-gradient(103deg,#6e31a2 4%,#97306d 37%,#2358a6 69%,#13735c 96%);
+    -webkit-background-clip:text;
+    background-clip:text;
+    color:transparent;
+  }
+}
+.workspace .identity img,.workspace #play-meta img{filter:none}
+.workspace .contribution-icon-level-0{fill:#e1ede4}
+.workspace .contribution-icon-level-1{fill:#a1dcb4}
+.workspace .contribution-icon-level-2{fill:#6ac68b}
+.workspace .contribution-icon-level-3{fill:#309652}
+.workspace .contribution-icon-level-4{fill:#146a31}
+.workspace .tile{background:#edf2ee}
+.workspace .tile[data-level="1"]{background:#a8deb9}
+.workspace .tile[data-level="2"]{background:#6cc88f}
+.workspace .tile[data-level="3"]{background:#328c52}
+.workspace .tile[data-level="4"]{background:#146437}
+
+/* Repeating 30-pixel grid from the supplied reference, behind graph and structure only. */
+.workspace .map-stage{background:#fff url('/dot-grid.svg') 0 0/30px 30px repeat}
+.workspace .graph{background:transparent;--graph-background:transparent;--graph-grid:transparent}

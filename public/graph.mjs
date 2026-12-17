@@ -92,7 +92,7 @@ export function createGraph(container, { onSelect } = {}) {
     b.textContent = text;
     b.setAttribute('aria-label', name);
     b.title = name;
-    b.style.cssText = 'border:1px solid var(--graph-control-border,#354454);background:var(--graph-control-bg,#101e2c);color:var(--graph-text,#dce9f5);border-radius:8px;min-width:42px;min-height:42px;font:600 13px system-ui;cursor:pointer';
+    b.className = 'glass graph-tool';
     listener(b, 'click', action);
     toolbar.append(b);
   }
@@ -168,12 +168,17 @@ export function createGraph(container, { onSelect } = {}) {
   function draw() {
     if (!ctx || !w || !h) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = colors.background;
-    ctx.fillRect(0, 0, w, h);
+    ctx.clearRect(0, 0, w, h);
+    if (colors.background !== 'transparent') {
+      ctx.fillStyle = colors.background;
+      ctx.fillRect(0, 0, w, h);
+    }
     const { s, x, y } = level;
-    ctx.fillStyle = colors.grid;
-    for (let gx = ((x % 24) + 24) % 24; gx < w; gx += 24) {
-      for (let gy = ((y % 24) + 24) % 24; gy < h; gy += 24) ctx.fillRect(gx, gy, 1.35, 1.35);
+    if (colors.grid !== 'transparent') {
+      ctx.fillStyle = colors.grid;
+      for (let gx = ((x % 24) + 24) % 24; gx < w; gx += 24) {
+        for (let gy = ((y % 24) + 24) % 24; gy < h; gy += 24) ctx.fillRect(gx, gy, 1.35, 1.35);
+      }
     }
     if (!model) return;
     const active = hover || cursor || selected;
