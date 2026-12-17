@@ -86,3 +86,11 @@
 .workspace .columns{grid-row:3}
 .workspace .controls{grid-row:4}
 @media(min-width:801px){.workspace .map-stage{--map-height:clamp(28rem,calc(100svh - 11rem),65rem)}}
+
+/* Churn dashboard uses the same information-panel rows and count treatments. */
+.churn-rows{padding:0;list-style:none}
+.churn-row{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:.55rem;row-gap:.22rem;align-items:start}
+.churn-row>b,.churn-row small{min-width:0;overflow-wrap:anywhere}
+.churn-row small,.churn-track{grid-column:1/-1}
+.churn-track{display:block;overflow:hidden;height:.24rem;border-radius:100vmax;background:#e4e4e4}
+.churn-track>span{display:block;height:100%;border-radius:inherit;background:#414141}

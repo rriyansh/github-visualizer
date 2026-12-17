@@ -1,6 +1,8 @@
 import {createGraph} from './responsive-diagram.mjs';
 import {createStructure} from './structure.mjs';
 import {createViewDock} from './view-dock.mjs';
+import {walkthroughStep} from './walkthrough.mjs';
+import {summarizeChurn} from './churn.mjs';
 import {tokenizeSyntax} from './syntax.mjs';
 import {contributionCalendar,buildGuide,guideManifestPaths,buildAiContext,isSafeContextPath,GUIDE_LOCALES} from './insights.mjs';
 
@@ -17,14 +19,18 @@ const shaOk=s=>typeof s==='string'&&/^[a-f\d]{40}$/i.test(s);
 const repoInput=/^(?:https:\/\/(?:www\.)?github\.com\/)?([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
 const mark='<svg class="mark" aria-hidden="true" viewBox="0 0 16 16"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.22.49-2.69-1.07-2.69-1.07-.36-.92-.88-1.17-.88-1.17-.72-.49.06-.48.06-.48.8.06 1.22.82 1.22.82.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.67 7.67 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.31c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg>';
 $('info-logo').innerHTML=mark;
-const labels={files:'Files',contributions:'Contributions',guide:'Guide',source:'Source code'};
+const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',source:'Source code'};
 const icons={
   files:'<path pathLength="1" class="file-outline" d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path pathLength="1" class="file-fold" d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path pathLength="1" class="file-back" d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/>',
   contributions:[0,1,2,1,3,4,0,2,4,1,3,2].map((level,i)=>'<rect width="4" height="4" rx=".8" x="'+(1+i%4*5.8)+'" y="'+(4+Math.floor(i/4)*6)+'" class="contribution-icon-level-'+level+'" style="--step:'+i+'"/>').join(''),
+  churn:'<path d="M3 4v16h18M7 14v3m4-8v8m4-5v5m4-10v10" stroke-linecap="round"/>',
+  tour:'<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H17a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h8.5" stroke-linecap="round"/>',
   guide:'<path pathLength="1" d="M2 5q5-2 10 2 5-4 10-2v14q-5-2-10 2-5-4-10-2zM12 7v14"/>'
 };
 const icon=key=>{const node=element('span','','menu-icon menu-icon-'+key);node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';return node;};
 let data, graph, mapMode='diagram', frame=0, selected='', view='menu', back='menu', query='', filtered=false, cap=80;
+let tourStep, churnWindow='0', churnLimit=25;
+const churnCache=new WeakMap();
 let dateChoice='', year, locale='en', started=false, timer, noticeTimer, activeImport=false, refreshing=false, epoch=0;
 const snapshots=new Map(), portraits=new Map();
 let portraitRequested='',portraitTimer;
@@ -141,6 +147,7 @@ function changeMap(mode){
   if(data)sync();
 }
 function setup(snapshot,pinned){
+  churnWindow='0';churnLimit=25;
   data=hydrate(snapshot);frame=data.commits.length-1;selected='';view='menu';started=false;dateChoice='';year=undefined;
   if(shaOk(pinned)){const i=data.commits.findIndex(c=>c.sha===pinned);if(i>=0)frame=i;else notify('Shared commit is outside this replay window.');}
   $('workspace').hidden=false;$('landing').hidden=true;$('timeline').max=String(data.commits.length-1);
@@ -196,8 +203,12 @@ function render(focus=true){
   }
   if(view==='menu'){
     const nav=element('nav','','menu');nav.setAttribute('aria-label','Repository information');
-    for(const name of ['files','contributions','guide']){
-      const action=button('',()=>{if(name==='files')cap=80;show(name);});
+    for(const name of ['files','contributions','churn','guide','tour']){
+      const action=button('',()=>{
+        if(name==='files')cap=80;
+        if(name==='tour'){stop();tourStep=undefined;}
+        show(name);
+      });
       action.append(icon(name),element('span',labels[name]),element('span','›'));nav.append(action);
     }root.append(nav);return;
   }
@@ -208,7 +219,9 @@ function render(focus=true){
   if(view==='files')filesPanel(page);
   if(view==='source')sourcePanel(page,revision);
   if(view==='contributions')calendarPanel(page);
+  if(view==='churn')churnPanel(page);
   if(view==='guide')guidePanel(page,revision);
+  if(view==='tour')tourPanel(page,revision);
 }
 function filesPanel(page){
   const search=element('input','','search');search.type='search';search.placeholder='Find a file';search.setAttribute('aria-label','Find a file');search.value=query;
@@ -223,7 +236,32 @@ function filesPanel(page){
   search.oninput=()=>{query=search.value;cap=80;fill()};check.onchange=()=>{filtered=check.checked;cap=80;fill()};
   page.append(search,filter,rows,more);fill();
 }
-function sourcePanel(page,revision){
+function tourPanel(page,revision){
+  const files=paths();
+  const status=element('p','','quiet');status.setAttribute('role','status');
+  const controls=element('div','','jump'), preview=element('div');
+  const previous=button('Previous file',()=>step(-1,previous,next));
+  const next=button('Next file',()=>step(1,next,previous));
+  controls.append(previous,next);page.append(status,controls,preview);
+  function draw(){
+    status.textContent=tourStep
+      ? 'File '+(tourStep.index+1)+' of '+files.length+' · '+tourStep.path
+      : 'No files at this commit.';
+    selected=tourStep?.path||'';
+    controls.hidden=!tourStep;
+    previous.disabled=!tourStep||tourStep.index===0;
+    next.disabled=!tourStep||tourStep.index===files.length-1;
+    preview.replaceChildren();sync(true);
+    if(tourStep)sourcePanel(preview,revision,false);
+  }
+  function step(delta,active,other){
+    tourStep=walkthroughStep(files,tourStep,delta);
+    draw();
+    if(active.disabled&&!other.disabled)other.focus({preventScroll:true});
+  }
+  tourStep=walkthroughStep(files,tourStep);draw();
+}
+function sourcePanel(page,revision,showHistory=true){
   const path=selected,sha=head().sha;
   page.append(element('h4',path,'source-title'));
   if(shaOk(sha)){
@@ -231,12 +269,13 @@ function sourcePanel(page,revision){
     anchor.target='_blank';anchor.rel='noopener noreferrer';anchor.innerHTML=mark+'<span>Open</span>';anchor.setAttribute('aria-label','Open file on GitHub');page.append(anchor);
   }
   const content=element('div','Loading exact source…','quiet');content.setAttribute('role','status');page.append(content);
-  exact(path,sha).then(file=>{if(epoch===revision){const pre=element('pre','','source');
+  exact(path,sha).then(file=>{if(epoch===revision&&content.isConnected){const pre=element('pre','','source');
     const code=element('code'),fragment=document.createDocumentFragment();
     for(const [text,kind] of tokenizeSyntax(file.content||'(Empty file)',path)){
       fragment.append(kind==='plain'?document.createTextNode(text):element('span',text,'syntax-'+kind));
     }
-    code.append(fragment);pre.append(code);pre.tabIndex=0;content.replaceChildren(pre);}}).catch(error=>{if(epoch===revision)content.textContent=error.message;});
+    code.append(fragment);pre.append(code);pre.tabIndex=0;content.replaceChildren(pre);}}).catch(error=>{if(epoch===revision&&content.isConnected)content.textContent=error.message;});
+  if(!showHistory)return;
   const history=data.history.get(path)||[], nav=element('div','','jump');
   const positions=[history[0],history.findLast(x=>x.i<frame),history.find(x=>x.i>frame),history.at(-1)];
   function jump(row){stop();move(row.i,true);}
@@ -259,6 +298,49 @@ function dropdown(label,opts,value,change,cls='calendar-label'){
   const wrapper=element('label',label+' ',cls),select=element('select','','glass');
   for(const [id,name] of opts){const opt=element('option',name);opt.value=String(id);select.append(opt);}
   select.value=String(value);select.onchange=()=>change(select.value);wrapper.append(select);return wrapper;
+}
+function churnPanel(page){
+  let cache=churnCache.get(data.commits);
+  if(!cache){cache=new Map();churnCache.set(data.commits,cache);}
+  const period=dropdown('Commit window',[
+    ['0','All imported commits'], ['30','Last 30 days in replay'], ['90','Last 90 days in replay']
+  ],churnWindow,value=>{churnWindow=value;churnLimit=25;draw();});
+  const scope=element('p','','quiet');scope.setAttribute('role','status');
+  const rows=element('ol','','rows churn-rows');
+  const more=button('Show more files',()=>{
+    const previous=rows.children.length;
+    churnLimit+=25;draw();
+    rows.children[previous]?.querySelector('button')?.focus();
+  });
+  function draw(){
+    const days=Number(churnWindow);
+    if(!cache.has(days))cache.set(days,summarizeChurn(data.commits,{days}));
+    const {commitCount,rows:files}=cache.get(days);
+    scope.textContent=commitCount+' '+(commitCount===1?'commit':'commits')+' · '+files.length+' '+(files.length===1?'file':'files')+
+      (data.truncated?' · Imported window only':'');
+    rows.replaceChildren();
+    if(!files.length) rows.append(element('li','No file changes in this window.','quiet'));
+    for(const file of files.slice(0,churnLimit)){
+      const li=element('li'), row=button('',()=>{
+        stop();move(file.previewIndex,false,false);selectFile(file.path);
+      },'row churn-row');
+      row.disabled=file.previewIndex<0;
+      const name=element('b',file.path);
+      const touches=element('small',file.touches+(file.touches===1?' commit':' commits')+
+        (file.binary?' · '+file.binary+' binary '+(file.binary===1?'change':'changes'):'')+
+        (row.disabled?' · No snapshot in replay':''));
+      const numbers=element('span','','counts');
+      numbers.append(element('b','+'+file.added.toLocaleString('en'),'plus'),
+        document.createTextNode(' / '),element('b','−'+file.deleted.toLocaleString('en'),'minus'));
+      numbers.setAttribute('aria-label',file.added+' lines added, '+file.deleted+' lines deleted');
+      const track=element('span','','churn-track'),fill=element('span');
+      track.setAttribute('aria-hidden','true');fill.style.inlineSize=(file.touches/files[0].touches*100)+'%';track.append(fill);
+      row.append(name,numbers,touches,track);li.append(row);rows.append(li);
+    }
+    more.hidden=files.length<=churnLimit;
+  }
+  page.append(element('p','Files ranked by how many commits touched them. Line totals exclude binary changes.','quiet'),period,scope,rows,more);
+  draw();
 }
 function calendarPanel(page){
   const years=[...new Set(data.commits.map(c=>new Date(c.date).getUTCFullYear()).filter(Number.isFinite))].sort((a,b)=>b-a);
@@ -333,6 +415,7 @@ $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
   if(timer){stop();render(false);return;}
+  if(view==='tour')show('menu');
   started=true;if(frame===data.commits.length-1)move(0,false,false);
   $('play').textContent='Pause';sync();
   timer=setInterval(()=>{
