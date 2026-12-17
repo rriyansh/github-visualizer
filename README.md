@@ -46,3 +46,8 @@ If the repository is already cloned, run `npm run watch` from an up-to-date chec
 Open **http://127.0.0.1:3000/** once. The local watcher fetches only this project's GitHub main branch every 25 seconds. It tests a fast-forward in an isolated directory and restarts the server only for a passing version. Open app tabs reload within a few seconds and reopen the current repository. If the update fails validation, the previous version stays running. Stop the watcher with Ctrl+C.
 
 This mode automatically runs code from this repository's main branch. Use it only while you trust the repository and who can write to main. It does not overwrite your working tree or execute code from repositories you visualize.
+
+### Third-party icons
+
+- Files glyph and draw timing: adapted from [AnimateIcons](https://github.com/Avijit07x/animateicons) by Avijit Dey and [Lucide](https://lucide.dev/). See the included AnimateIcons and Lucide license notices. The reference animation is implemented here with CSS, without a React or Motion dependency.
+- Share glyph: Google's [Material Symbols Outlined link_2](https://github.com/google/material-design-icons/blob/master/symbols/web/link_2/materialsymbolsoutlined/link_2_24px.svg), included under Apache 2.0. The glyph uses the current text color and an app-specific transition.

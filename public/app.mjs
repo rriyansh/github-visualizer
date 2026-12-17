@@ -16,11 +16,11 @@ const mark='<svg class="mark" aria-hidden="true" viewBox="0 0 16 16"><path d="M8
 $('gh').innerHTML=mark;$('info-logo').innerHTML=mark;
 const labels={files:'Files',contributions:'Contributions',guide:'Guide',source:'Source code'};
 const icons={
-  files:'<path pathLength="1" d="M9 2h6l5 5v10h-11zM15 2v6h5M5 7H3v15h12v-2"/>',
+  files:'<path pathLength="1" class="file-outline" d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path pathLength="1" class="file-fold" d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path pathLength="1" class="file-back" d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/>',
   contributions:'<path pathLength="1" d="M3 3h5v5H3zM10 3h5v5h-5zM17 3h4v5h-4zM3 10h5v5H3zM10 10h5v5h-5zM17 10h4v5h-4zM3 17h5v4H3z"/>',
   guide:'<path pathLength="1" d="M2 5q5-2 10 2 5-4 10-2v14q-5-2-10 2-5-4-10-2zM12 7v14"/>'
 };
-const icon=key=>{const node=element('span','','menu-icon');node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';return node;};
+const icon=key=>{const node=element('span','','menu-icon menu-icon-'+key);node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';return node;};
 let data, graph, frame=0, selected='', view='menu', back='menu', query='', filtered=false, cap=80;
 let dateChoice='', year, locale='en', started=false, timer, noticeTimer, activeImport=false, refreshing=false, epoch=0;
 const snapshots=new Map(), portraits=new Map();
