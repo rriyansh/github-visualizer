@@ -135,3 +135,46 @@
 .workspace .syntax-comment{color:#386740}
 .workspace .syntax-number,.workspace .syntax-literal{color:#11599b}
 .workspace .syntax-operator{color:#414e61}
+
+/* Use color to distinguish actual repository structure, not unrelated UI. */
+.workspace .map-stage {
+  --arch-ink: #173752;
+  --arch-folder: #e4f1f9;
+  --arch-folder-line: #7198af;
+  --arch-file: #fff;
+  --arch-file-line: #a6b7c2;
+  --arch-active: #d7ecfa;
+  --arch-link: #286388;
+  background:#f7fbfe;
+}
+.workspace .graph{
+  --graph-root:var(--arch-ink);
+  --graph-folder:#5484a0;
+  --graph-file:#7990a2;
+  --graph-edge:#7090a7;
+  --graph-root-fill:var(--arch-ink);
+  --graph-root-text:#fff;
+  --graph-folder-fill:var(--arch-folder);
+  --graph-folder-border:var(--arch-folder-line);
+  --graph-file-fill:var(--arch-file);
+  --graph-file-border:var(--arch-file-line);
+  --graph-active-fill:var(--arch-active);
+  --graph-label:var(--arch-ink);
+  --graph-selected:var(--arch-link);
+  --graph-control-bg:#fff;
+}
+.architecture-key{display:flex;justify-content:center;flex-wrap:wrap;gap:.32rem .85rem;padding:0 .5rem .5rem;margin:0;list-style:none;color:#415768;font-size:.71rem}
+.architecture-key li{display:flex;align-items:center;gap:.3rem}
+.architecture-key i{width:.69rem;height:.55rem;display:inline-block;border-radius:.18rem;border:1px solid var(--arch-file-line);background:var(--arch-file)}
+.architecture-key .key-root{background:var(--arch-ink);border-color:var(--arch-ink);border-radius:1em}
+.architecture-key .key-folder{background:var(--arch-folder);border-color:var(--arch-folder-line)}
+.map-stage:has(.mode-dock button[data-mode=tree][aria-pressed=true]) .architecture-key{visibility:hidden}
+.workspace .flow-start{background:var(--arch-ink);border-color:var(--arch-ink);color:#fff}
+.workspace .structure-item{--stem:#809baa}
+.workspace .structure-scroll[data-mode=flow] .structure-node[data-kind=folder]{background:var(--arch-folder);border-color:#a3bfce;color:var(--arch-ink)}
+.workspace .structure-scroll[data-mode=flow] .structure-node[data-kind=file]{color:#203d50}
+.workspace .structure-scroll[data-mode=flow] .structure-branch svg,.workspace .structure-scroll[data-mode=flow] .structure-node[data-kind=file] .structure-glyph{color:var(--arch-link)}
+.workspace .structure-node[aria-current=true]{background:var(--arch-active);box-shadow:inset 2px 0 var(--arch-link)}
+.workspace .structure-scroll[data-mode=tree] .structure-node[data-kind=folder] .structure-glyph{color:var(--arch-link)}
+.workspace .structure-scroll[data-mode=tree] .structure-item{--stem:#c5d6df}
+@media(min-width:801px){.workspace .map-stage{--map-height:clamp(28rem,calc(100svh - 12.5rem),65rem)}}

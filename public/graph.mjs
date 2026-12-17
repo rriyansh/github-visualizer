@@ -224,7 +224,7 @@ export function createGraph(container, { onSelect } = {}) {
     dpr = Math.min(2, win.devicePixelRatio || 1);
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     const style = win.getComputedStyle(shell);
-    const defaults = { background:'#0b1520', grid:'#192a3c', edge:'#38516b', root:'#83e7c4', folder:'#69aaf5', file:'#889eb4', text:'#dce9f5', selected:'#ffd98a', 'control-bg':'#101e2c' };
+    const defaults = { background:'#0b1520', grid:'#192a3c', edge:'#38516b', root:'#83e7c4', folder:'#69aaf5', file:'#889eb4', text:'#dce9f5', selected:'#ffd98a', 'control-bg':'#101e2c', 'root-fill':'#173752', 'root-text':'#fff', 'folder-fill':'#e4f1f9', 'folder-border':'#7198af', 'file-fill':'#fff', 'file-border':'#a6b7c2', 'active-fill':'#d7ecfa', 'label':'#18374c' };
     for (const [name, value] of Object.entries(defaults)) colors[name] = style.getPropertyValue('--graph-' + name).trim() || value;
     badge.style.background = colors['control-bg'];
     badge.style.color = colors.text;
@@ -321,9 +321,9 @@ export function createGraph(container, { onSelect } = {}) {
       }
       const width=ctx.measureText(name).width+(root?26:18);
       ctx.beginPath();ctx.roundRect(xx-width/2,yy-half,width,half*2,root?15:10);
-      ctx.fillStyle=root?'#18384d':activeNode?'#daeaf4':folder?'#edf4f8':'#fff';ctx.fill();
-      if(!root){ctx.strokeStyle=activeNode?'#42687d':'#a7b8c2';ctx.lineWidth=activeNode?1.45:1;ctx.stroke();}
-      ctx.fillStyle=root?'#fff':'#203744';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(name,xx,yy+.2);
+      ctx.fillStyle=root?colors['root-fill']:activeNode?colors['active-fill']:folder?colors['folder-fill']:colors['file-fill'];ctx.fill();
+      if(!root){ctx.strokeStyle=activeNode?colors.selected:folder?colors['folder-border']:colors['file-border'];ctx.lineWidth=activeNode?1.45:1;ctx.stroke();}
+      ctx.fillStyle=root?colors['root-text']:colors.label;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(name,xx,yy+.2);
     }
   }
   function radius(n, s) {
