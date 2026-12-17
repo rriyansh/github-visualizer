@@ -1,2 +1,36 @@
-# github-visualizer
-Replay public GitHub repositories as an interactive file map, inspect exact commit snapshots, and export context for AI.
+# GitHub Visualizer
+
+A standalone, local-first tool for exploring public GitHub repositories as a replay. Paste a repository URL to see how its files and folders changed over time, then jump to an exact commit to inspect source.
+
+## Run on your Mac
+
+Install Git and Node.js 22 or newer. From the repository directory, run:
+
+```sh
+npm start
+```
+
+Open **http://127.0.0.1:3000/**. No npm dependency install, Docker, database, login or API token is required. GitHub's public API and Git transport require internet access and can be rate limited.
+
+## What you can do
+
+- Replay a repository in a zoomable, top-down file map. Click a node or find a file by name, then use First, Previous, Next, or Latest to focus its changes.
+- Inspect source at a specific commit and see authors and added/deleted line counts. Binary files, symlinks, and oversized text files are not previewed.
+- See the public owner profile and a GitHub-style UTC heatmap for the imported repository history, not the owner's global profile.
+- Read the repository guide in English, Hinglish, Chinese, French, Russian or Spanish. The guide uses README and file-path evidence; it is not a code audit.
+- Copy a commit-pinned share link or a bounded AI context packet with repository metadata, a clone command, and available README/source excerpts. The app does not contact an AI service or execute the copied commands.
+- Get a notification and updated replay when a new default-branch commit is found. The visible, idle tab checks about every 90 seconds; GitHub's rate limits can delay updates.
+
+## How it works
+
+Node.js serves the browser app on loopback. The server resolves a public GitHub repository, fetches Git objects for its exact default-branch head into a temporary bare Git database, and streams import progress. It never checks out or runs repository code. History is capped at 200 first-parent commits; this view excludes commits only reachable through merge side parents. Large repositories are rejected above the 128 MiB budget, and text previews are capped at 256 KiB. Temporary repositories expire automatically. Share links contain the repository and SHA; the receiving user still needs to run the app and import the repository.
+
+## Tests
+
+```sh
+npm test
+```
+
+The test suite uses real local Git fixture repositories and exercises bounded import/refresh, exact source, hierarchy layout, UTC contribution counts, guide languages and safe clipboard export formatting.
+
+This is an independent implementation. The cloud photograph was supplied for this design; GitHub's mark identifies links and does not imply endorsement.

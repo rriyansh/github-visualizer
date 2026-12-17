@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="Replay a public GitHub repository, one commit at a time.">
+<title>GitHub Visualizer</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/cloud-photo.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&amp;family=Ranchers&amp;display=swap">
+<script type="module" src="/app.mjs"></script>
+</head>
+<body>
+<section class="landing" id="landing">
+<div class="skyline" aria-hidden="true"></div>
+<div class="hero">
+<h1>See a repository come to life.</h1>
+<p>Turn any public GitHub repository into a map you can replay, one commit at a time.</p>
+<form id="load-form" class="capsule">
+<label class="sr" for="repo">Public GitHub repository</label>
+<div class="capsule-entry"><input required id="repo" placeholder="Paste a public repository" spellcheck="false" autocomplete="off"><span id="progress" role="status" hidden></span></div>
+<button id="visualize">Visualize</button>
+</form>
+<p id="import-error" class="error" role="alert" hidden></p>
+</div>
+</section>
+<main class="workspace" id="workspace" hidden>
+<header class="top">
+<button class="brand" id="home" aria-label="GitHub Visualizer home">GIT VISUALIZER</button>
+<a id="gh" class="icon-link" target="_blank" rel="noopener noreferrer" aria-label="Repository on GitHub"></a>
+<div class="actions"><button class="glass share" id="share"><span>Copy share link</span><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 14l4-4M8 16l-1 1a4 4 0 01-6-6l5-5a4 4 0 015.5 0M16 8l1-1a4 4 0 016 6l-5 5a4 4 0 01-5.5 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button><button id="copy-ai" class="glass">Copy for AI</button></div>
+</header>
+<p id="notice" class="notice" role="status" hidden></p>
+<div class="columns"><section id="graph" class="graph" aria-label="Repository file hierarchy"></section>
+<aside id="info" class="info"><h2><span id="info-logo" aria-hidden="true"></span> Information</h2>
+<div class="owner"><h3>Owners</h3><div class="identity"><img id="avatar" alt="" width="40" height="40" hidden><a id="owner-link" target="_blank" rel="noopener noreferrer"></a></div><p id="bio"></p></div>
+<div id="panel"></div>
+</aside></div>
+<footer class="controls">
+<button class="glass" id="play">Play</button><label class="sr" for="timeline">Replay position</label><input id="timeline" type="range" min="0" value="0">
+<label class="sr" for="speed">Playback speed</label><select class="glass" id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+<span id="play-meta" hidden></span>
+</footer>
+</main>
+</body>
+</html>

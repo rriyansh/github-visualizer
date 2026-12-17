@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 490" preserveAspectRatio="xMidYMax slice">
+<defs>
+ <linearGradient id="back" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f0fbff"/><stop offset=".56" stop-color="#97c8df"/><stop offset="1" stop-color="#5190b5"/></linearGradient>
+ <linearGradient id="front" x2="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#cae7f0"/><stop offset=".44" stop-color="#80b7d3"/><stop offset="1" stop-color="#38769c"/></linearGradient>
+ <filter id="mist" x="-.15" y="-.4" width="1.3" height="1.8"><feGaussianBlur stdDeviation="5"/></filter>
+</defs>
+<path fill="url(#back)" d="M0 330C54 313 67 257 119 264c19-39 61-60 91-44 28-65 86-87 130-48 44-17 79 15 83 52 55-17 89 20 98 61 59-7 87 21 96 54 47-5 90 20 140 9 44-26 75-40 111-21 13-48 58-70 93-53 31-47 82-59 123-37 13-46 52-71 99-57 20-68 91-94 145-53 58-69 110-85 163-59 33-35 98-41 189-16v438H0z"/>
+<path fill="#eaf8fb" opacity=".43" filter="url(#mist)" d="M109 268q52-58 104-41 49-87 125-48-79-3-109 70-64-22-120 19M1062 251q41-70 90-55 29-76 111-63-70 11-88 87-64-18-113 31M1424 91q72-56 138-37 51-31 113-15-72 4-105 34-72-19-146 18"/>
+<path fill="url(#front)" d="M0 405c78-23 116 5 161-43 48-51 99-30 120 2 63-25 111-12 149 30 43-20 89-24 139 16 53-37 108-23 154 15 81-45 133-40 175-11 42-59 114-65 149-30 56-37 98-37 147-4 48-80 111-102 169-72 57-113 149-131 217-88 31-26 65-32 100-27v297H0z"/>
+</svg>
