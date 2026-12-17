@@ -21,11 +21,12 @@ export function listStructure(paths, open = null) {
 export function createStructure(container,selectFile){
   const doc=container.ownerDocument;let mode='flow',paths=[],key='',selected='',rows=[],drawn=0;
   const list=doc.createElement('ol'), more=doc.createElement('button'), open=new Set();
-  const titles=new Map(), start=doc.createElement('p'), hint=doc.createElement('p');
+  const titles=new Map(), start=doc.createElement('p'), hint=doc.createElement('p'), legend=doc.createElement('p');
   start.className='flow-start';start.textContent='Root';
+  legend.className='flow-key';legend.textContent='Root → folder → file · arrows show containment';
   hint.className='sr';hint.id='file-tree-help';hint.textContent='Use Up and Down to move between entries, Right to open a folder and Left to close it or move to its parent.';
   list.className='structure-list';more.type='button';more.className='glass structure-more';more.textContent='Show more files';
-  container.append(start,hint,list,more);
+  container.append(legend,start,hint,list,more);
   const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
     if(entries.some(entry=>entry.isIntersecting)) appendPage();
   },{root:container,rootMargin:'120px'}):null;
@@ -50,7 +51,9 @@ export function createStructure(container,selectFile){
         const rail=doc.createElement('i');rail.className='structure-rail';rail.setAttribute('aria-hidden','true');
         rail.style.setProperty('--lane',String(railDepth));item.append(rail);
       }
-      const branch=doc.createElement('i');branch.className='structure-branch';branch.setAttribute('aria-hidden','true');item.append(branch);
+      const branch=doc.createElement('i');branch.className='structure-branch';branch.setAttribute('aria-hidden','true');
+      if(mode==='flow')branch.innerHTML='<svg viewBox="0 0 8 8" width="8" height="8" focusable="false"><path d="M1 1l4 3-4 3" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      item.append(branch);
       const interactive=mode==='tree'||node.kind==='file';
       const row=doc.createElement(interactive?'button':'div');row.className='structure-node';row.dataset.kind=node.kind;
       if(interactive){
@@ -113,7 +116,7 @@ export function createStructure(container,selectFile){
         const until=nextMode===mode?drawn:80;
         if(nextMode!==mode)container.scrollTop=0;
         mode=nextMode;paths=nextPaths;key=nextKey;container.dataset.mode=mode;
-        start.hidden=mode!=='flow'||!paths.length;
+        start.hidden=legend.hidden=mode!=='flow'||!paths.length;
         list.setAttribute('aria-label',mode==='tree'?'File tree':'Flowchart paths');
         if(mode==='tree')list.setAttribute('aria-describedby',hint.id);else list.removeAttribute('aria-describedby');
         redraw(until);

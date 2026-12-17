@@ -1,6 +1,7 @@
 import {createGraph} from './graph.mjs';
 import {createStructure} from './structure.mjs';
-import {contributionCalendar,buildGuide,buildAiContext,isSafeContextPath,GUIDE_LOCALES} from './insights.mjs';
+import {createViewDock} from './view-dock.mjs';
+import {contributionCalendar,buildGuide,guideManifestPaths,buildAiContext,isSafeContextPath,GUIDE_LOCALES} from './insights.mjs';
 
 const $ = id => document.getElementById(id);
 const element = (tag,text='',className='') => {
@@ -28,6 +29,7 @@ const snapshots=new Map(), portraits=new Map();
 let portraitRequested='',portraitTimer;
 const head=()=>data.commits[frame];
 const structure=createStructure($('structure'),selectFile);
+const dock=createViewDock($('map-modes'),changeMap);
 const repoUrl=()=>safeUrl(data.meta.url,'github.com')||'https://github.com/'+data.meta.repo;
 const author=c=>typeof c.author==='string'? c.author : (c.author?.name||c.author?.login||'Unknown author');
 const day=c=>dateFormat.format(new Date(c.date));
@@ -125,13 +127,18 @@ function selectFile(path){
   stop();if(view!=='source')back=view;selected=path;view='source';sync(true);render();
 }
 function changeMap(mode){
+  const wasTree=mapMode==='tree';
   mapMode=mode;$('graph').hidden=mode!=='diagram';$('structure').hidden=mode==='diagram';
-  for(const control of $('map-modes').querySelectorAll('button'))control.setAttribute('aria-pressed',String(control.dataset.mode===mode));
+  $('info').classList.toggle('file-tree-detail',mode==='tree');
+  $('info-overview').inert=mode==='tree';
+  $('info-overview').setAttribute('aria-hidden',String(mode==='tree'));
+  dock.set(mode);
+  if((mode==='tree')!==wasTree){
+    selected='';view=mode==='tree'?'tree':'menu';
+    if(data)render(false);
+  }
   if(data)sync();
 }
-$('map-modes').addEventListener('click',event=>{
-  const mode=event.target.closest('button')?.dataset.mode;if(mode)changeMap(mode);
-});
 function setup(snapshot,pinned){
   data=hydrate(snapshot);frame=data.commits.length-1;selected='';view='menu';started=false;dateChoice='';year=undefined;
   if(shaOk(pinned)){const i=data.commits.findIndex(c=>c.sha===pinned);if(i>=0)frame=i;else notify('Shared commit is outside this replay window.');}
@@ -171,6 +178,21 @@ function exact(path,sha=head().sha){
 }
 function render(focus=true){
   const root=$('panel');root.replaceChildren();const revision=++epoch;
+  if(mapMode==='tree'){
+    const detail=element('section','','tree-detail panel-view');
+    const header=element('div','','tree-detail-nav');
+    const goBack=button('Back',()=>{
+      changeMap('diagram');
+      $('map-modes').querySelector('[data-mode="diagram"]').focus({preventScroll:true});
+    });
+    header.append(goBack);detail.append(header);root.append(detail);
+    if(view==='source'&&selected){
+      const title=element('h3','File changes','sr');title.tabIndex=-1;detail.append(title);
+      sourcePanel(detail,revision);
+      if(focus)title.focus({preventScroll:true});
+    }else detail.append(element('p','Choose a file to see its source and changes.','quiet'));
+    return;
+  }
   if(view==='menu'){
     const nav=element('nav','','menu');nav.setAttribute('aria-label','Repository information');
     for(const name of ['files','contributions','guide']){
@@ -263,15 +285,20 @@ const guideMeta=()=>({full_name:data.meta.repo,description:data.meta.description
 const readmePath=list=>list.find(p=>/^readme(?:\.[\w.-]+)?$/i.test(p));
 function guidePanel(page,revision){
   const content=element('div','','guide-copy'), all=paths(), readme=readmePath(all);
-  let documentText;
+  let documentText,manifests=[];
   page.append(dropdown('Guide language',GUIDE_LOCALES.map(({id,label})=>[id,label]),locale,value=>{locale=value;paint()},'guide-select'),content);
   function paint(){
-    content.replaceChildren();const guide=buildGuide(guideMeta(),{readme:documentText,files:all,complete:false},locale);
+    content.replaceChildren();const guide=buildGuide(guideMeta(),{readme:documentText,files:all,manifests,complete:false},locale);
     for(const {title,body} of guide.sections){
-      content.append(element('h4',title));for(const text of Array.isArray(body)?body:[body])if(text)content.append(element('p',text));
+      content.append(element('h4',title));for(const text of (Array.isArray(body)?body:[body]).flatMap(value=>String(value||'').split('\n')))if(text)content.append(element('p',text));
     }
     if(readme)content.append(button('README',()=>selectFile(readme)));
-  }paint();if(readme)exact(readme).then(file=>{if(epoch===revision){documentText=file.content;paint()}}).catch(()=>{});
+  }paint();
+  const sha=head().sha, evidence=guideManifestPaths(all);
+  Promise.all([readme?exact(readme,sha).catch(()=>null):null,...evidence.map(path=>exact(path,sha).catch(()=>null))]).then(([doc,...files])=>{
+    if(epoch!==revision)return;
+    documentText=doc?.content;manifests=files.filter(Boolean);paint();
+  });
 }
 function clipboard(payload){
   if(typeof ClipboardItem==='function'&&navigator.clipboard?.write){

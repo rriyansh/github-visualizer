@@ -17,7 +17,7 @@
   isolation:isolate;
   border:1px solid #d5d5d5;
   border-radius:999px;
-  background:linear-gradient(-75deg,#fff5,#fff9,#fff5),linear-gradient(#f6f6f6bf,#ffffffe8);
+  background:#fff;
   color:#242424;
   box-shadow:inset 0 1px 2px #0000000d,inset 0 -2px 2px #fffc,0 4px 5px -3px #0005,0 0 2px 2px #fff9 inset;
   -webkit-backdrop-filter:blur(3px);
@@ -68,7 +68,7 @@
 }
 .workspace button.glass:active:not(:disabled)::before,.landing #visualize:active:not(:disabled)::before{background-position:54% 18%;--glass-light-angle:-15deg}
 .workspace button.glass:active:not(:disabled)::after,.landing #visualize:active:not(:disabled)::after{--glass-edge-angle:-75deg}
-.workspace .map-modes button[aria-pressed=true]{background:linear-gradient(-75deg,#fff5,#fff9,#fff5),linear-gradient(#e5e5e5,#f9f9f9);border-color:#bcbcbc}
+.workspace .map-modes button[aria-pressed=true]{background:#fff;border-color:#707070;box-shadow:inset 0 0 0 1px #8d8d8d,0 3px 5px -3px #0005}
 .landing #visualize[aria-busy=true],.workspace #copy-ai[aria-busy=true]{cursor:progress}
 .workspace .graph-tool{min-width:42px;min-height:42px;padding-inline:.64rem}
 @media (hover:none) and (pointer:coarse) {
@@ -82,10 +82,10 @@
 }
 
 /* White UI, with color retained only for identity and activity. */
-.workspace .brand{color:#663bab}
+.workspace .brand{color:#155d8f}
 @supports (background-clip:text) or (-webkit-background-clip:text) {
   .workspace .brand{
-    background:linear-gradient(103deg,#6e31a2 4%,#97306d 37%,#2358a6 69%,#13735c 96%);
+    background:linear-gradient(105deg,#123f69 3%,#176496 52%,#287cae 100%);
     -webkit-background-clip:text;
     background-clip:text;
     color:transparent;
@@ -106,3 +106,44 @@
 /* Repeating 30-pixel grid from the supplied reference, behind graph and structure only. */
 .workspace .map-stage{background:#fff url('/dot-grid.svg') 0 0/30px 30px repeat}
 .workspace .graph{background:transparent;--graph-background:transparent;--graph-grid:transparent}
+
+/* Transition the owner summary out of the way when File Tree owns this panel. */
+.info-overview{display:grid;grid-template-rows:1fr;opacity:1;transform:translateY(0);visibility:visible;transition:grid-template-rows .28s ease,opacity .2s ease,transform .28s ease,visibility 0s linear}
+.info-overview-content{min-height:0;overflow:clip}
+.file-tree-detail .info-overview{grid-template-rows:0fr;opacity:0;transform:translateY(-.4rem);visibility:hidden;transition-delay:0s,0s,0s,.28s}
+.tree-detail-nav{display:flex;align-items:center;margin:.12rem 0 .8rem}
+.tree-detail .source-title{margin:.3rem 0 .6rem}
+.workspace .tree-detail-nav .glass{min-width:4.3rem}
+@media(prefers-reduced-motion:reduce){.info-overview{transform:none!important}}
+.workspace button.glass:is(:hover,:active):not(:disabled),.landing #visualize:is(:hover,:active):not(:disabled){background-color:#fff;background-image:none}
+
+/* One glass dock. The active pill glides between controls and follows a drag. */
+.mode-dock{position:relative;isolation:isolate;display:flex;justify-content:center;gap:.13rem;max-width:100%;padding:.22rem;border:1px solid #d9e6ec;border-radius:999px;background:#fffffff0;touch-action:pan-y;user-select:none;box-shadow:0 2px 9px #192f4013}
+.mode-indicator{position:absolute;pointer-events:none;inset-block:.22rem;left:0;width:var(--dock-width,0px);border-radius:999px;border:1px solid #9bb9c9;background:#fff;box-shadow:inset 0 1px 2px #fff,0 2px 7px #193d5326;transform:translateX(var(--dock-left,0px));transition:transform .42s cubic-bezier(.22,1,.32,1),width .42s cubic-bezier(.22,1,.32,1)}
+.mode-dock.is-dragging .mode-indicator{transition:transform .11s ease-out,width .11s ease-out}
+.workspace .map-modes .mode-dock button.glass{background:transparent!important;border-color:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;position:relative;z-index:1;min-width:0;padding-inline:clamp(.47rem,2vw,.9rem);transform:none!important}
+.workspace .map-modes .mode-dock button.glass::after,.workspace .map-modes .mode-dock button.glass::before{content:none}
+.workspace .map-modes .mode-dock button[aria-pressed=true]{color:#123e59}
+@media(max-width:360px){.workspace .map-modes .mode-dock button.glass{font-size:.76rem}}
+.workspace .share>span{transform:translateY(0);transition:opacity .34s ease,transform .37s cubic-bezier(.24,.82,.39,1)}
+.workspace .share>.share-link-icon{transition:opacity .29s ease,transform .36s cubic-bezier(.23,.75,.32,1)}
+.workspace .share:is(:active,:focus-visible,.copied)>span{opacity:0;transform:translateY(-.26rem) scale(.96)}
+.workspace .share:is(:active,:focus-visible,.copied)>.share-link-icon{transition-delay:.08s}
+@media(hover:hover){
+  .workspace .share:hover>span{opacity:0;transform:translateY(-.26rem) scale(.96)}
+  .workspace .share:hover>.share-link-icon{transition-delay:.08s}
+}
+@media(prefers-reduced-motion:reduce){
+  .workspace .share>*{transform:none!important}
+}
+
+/* Shape language for the static repository flow: terminator, process, document. */
+.flow-key{max-width:40rem;margin:.15rem auto .7rem;color:#5a656d;font-size:.72rem;line-height:1.5}
+.structure-scroll[data-mode=flow] .structure-branch{background:none}
+.structure-scroll[data-mode=flow] .structure-branch svg{position:absolute;right:-2px;top:50%;transform:translateY(-50%);color:#717b82}
+.structure-scroll[data-mode=flow] .structure-node[data-kind=folder]{border:1px solid #d8e0e4;background:#fff;border-radius:.42rem;padding:.31rem .5rem;box-shadow:0 1px 3px #192f4010}
+.structure-scroll[data-mode=flow] .structure-node[data-kind=file] .structure-glyph{color:#244a61}
+.guide-copy h4{margin:.95rem 0 .32rem;color:#173e58;border-bottom:1px solid #e6ecef;padding-bottom:.2rem}
+.guide-copy p{margin:.23rem 0;color:#333;overflow-wrap:anywhere}
+.diagram-summary{position:absolute;left:.75rem;bottom:.85rem;border-radius:.5rem;background:#ffffffeb;color:#415969;font-size:.72rem;padding:.24rem .46rem;max-width:calc(100% - 13rem);pointer-events:none}
+@media(max-width:400px){.diagram-summary{bottom:3.9rem;max-width:calc(100% - 1.5rem)}}

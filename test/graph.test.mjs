@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutGraph, cursorZoomFactor } from '../public/graph.mjs';
+import { layoutGraph, cursorZoomFactor, diagramOverview } from '../public/graph.mjs';
 
 test('normalizes GitHub tree entries into connected, deterministic hierarchy', () => {
   const paths = [{path:'src',type:'tree'}, {path:'src/main.js',type:'blob'}, 'docs/', 'src/lib/main.js', 'test/main.js', 'src/main.js', 'README.md'];
@@ -39,4 +39,10 @@ test('cursor zoom is quick, bounded and normalizes wheel units', () => {
   assert.equal(cursorZoomFactor(-1,2,300),cursorZoomFactor(-300));
   assert.equal(cursorZoomFactor(-1e6),Math.exp(.8));
   assert.equal(cursorZoomFactor(NaN),1);
+});
+
+test('diagram overview represents top-level folders without flattening thousands of children',()=>{
+  assert.deepEqual(diagramOverview(['src/deep/index.js','src/app.ts','package.json','docs/how.md','README.md'],3),{
+    paths:['docs/','src/','package.json'],total:4,
+  });
 });

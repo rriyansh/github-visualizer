@@ -25,10 +25,10 @@ test('each locale uses the same grounds and reports incomplete observation', () 
   for (const {id} of GUIDE_LOCALES) {
     const built = buildGuide({language:'Rust'}, {readme:'# Title\n\nA sufficiently descriptive repository line.',files:['Cargo.toml','src/main.rs','tests/smoke.rs'], complete:false}, id);
     assert.equal(built.locale, id);
-    assert.match(built.sections[0].body, /sufficiently descriptive/);
-    assert.match(built.sections[1].body, /src\/main.rs/);
-    assert.match(built.sections[2].body, /Cargo.toml/);
-    assert.match(built.sections[3].body, /tests\/smoke.rs/);
+    assert.match(built.sections[1].body, /sufficiently descriptive/);
+    assert.match(built.sections[0].body, /src\/main.rs/);
+    assert.match(built.sections[3].body, /Cargo.toml/);
+    assert.match(built.sections[4].body, /tests\/smoke.rs/);
   }
 });
 
@@ -46,4 +46,20 @@ test('copy context labels evidence, omits risky texts/paths and uses pinned clon
   assert.ok(buildAiContext(repo,{sha,files:[{path:'main.ts',content:'x'.repeat(10000)}]},{maxChars:900}).length <= 900);
   assert.doesNotMatch(buildAiContext({full_name:'foo/bar;id'},{sha}),/git clone/);
   assert.doesNotMatch(buildAiContext(repo,{sha:'main'}),/git clone/);
+});
+
+
+test('guide reports manifest evidence without exposing or running script bodies',()=>{
+  const guide=buildGuide({description:'Short description'},{
+    readme:'This project processes test data for offline reports.',
+    files:['README.md','package.json','src/index.js','src/worker.js','test/work.test.js'],
+    manifests:[{path:'package.json',content:JSON.stringify({scripts:{start:'DO_NOT_SHOW'},dependencies:{express:'1.0.0'}})}]
+  });
+  assert.match(guide.sections[0].body,/src\/index.js/);
+  assert.match(guide.sections[1].body,/processes test data/);
+  assert.doesNotMatch(guide.sections[1].body,/Short description/);
+  assert.match(guide.sections[2].body,/Implementation: src/);
+  assert.match(guide.sections[3].body,/Declared scripts \(package.json\): start/);
+  assert.match(guide.sections[3].body,/express/);
+  assert.doesNotMatch(JSON.stringify(guide),/DO_NOT_SHOW/);
 });

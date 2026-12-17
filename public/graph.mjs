@@ -47,6 +47,19 @@ export function layoutGraph(repo, paths = []) {
   return { root, byPath, rows, maxX: (root.span - 1) * 66, maxY };
 }
 
+export function diagramOverview(paths,limit){
+  const items=new Map();
+  for(const path of paths||[]){
+    if(typeof path!=='string'||!path)continue;
+    const [base,...rest]=path.split('/');
+    if(!base)continue;
+    if(rest.length)items.set(base,base+'/');
+    else if(!items.has(base))items.set(base,base);
+  }
+  const sorted=[...items.values()].sort((a,b)=>Number(b.endsWith('/'))-Number(a.endsWith('/'))||a.localeCompare(b));
+  return {paths:sorted.slice(0,limit),total:sorted.length};
+}
+
 export function cursorZoomFactor(delta, mode=0, height=0) {
   const unit=mode===1?16:mode===2?height:1;
   const pixels=delta*unit;
@@ -62,6 +75,8 @@ export function createGraph(container, { onSelect } = {}) {
   const toolbar = create('div', 'repo-graph-toolbar');
   const badge = create('div', 'repo-graph-badge');
   const status = create('span', 'repo-graph-status');
+  const summary=create('span','diagram-summary');
+  let showingAll=false, fullPaths=[], overviewCount=0, visibleCount=0, viewButton;
   const ctx = canvas.getContext('2d');
   const oldPosition = container.style.position;
   const positionWasStatic = win.getComputedStyle(container).position === 'static';
@@ -95,19 +110,36 @@ export function createGraph(container, { onSelect } = {}) {
     b.className = 'glass graph-tool';
     listener(b, 'click', action);
     toolbar.append(b);
+    return b;
   }
   button('−', 'Zoom out', () => zoom(1 / 1.45));
   button('+', 'Zoom in', () => zoom(1.45));
-  button('Fit', 'Fit full repository', () => fit());
-  shell.append(canvas, toolbar, badge, status);
+  button('Fit', 'Fit current diagram', () => fit());
+  viewButton=button('All files','Show full diagram',()=>{
+    showingAll=!showingAll;rebuild();fit();
+  });
+  shell.append(canvas, toolbar, badge, status,summary);
   container.replaceChildren(shell);
 
+  function rebuild(){
+    if(!key)return;
+    const preview=diagramOverview(fullPaths,w<600?4:8);
+    overviewCount=preview.total;visibleCount=preview.paths.length;
+    const compact=!showingAll&&fullPaths.length>6;
+    model=layoutGraph(key,compact?preview.paths:fullPaths);
+    cursor=hover=null;
+    summary.textContent=compact?(visibleCount===overviewCount?'Overview · select a folder to explore':'Overview · '+visibleCount+' of '+overviewCount+' top-level entries'):'';
+    summary.hidden=!compact;
+    viewButton.hidden=fullPaths.length<=6;
+    viewButton.textContent=showingAll?'Overview':'All files';
+    viewButton.setAttribute('aria-label',showingAll?'Show diagram overview':'Show full diagram');
+  }
   function fit() {
     if (!model || !w || !h) return;
-    const s = Math.min(1.55, (w - Math.min(48, w / 4)) / ((model.maxX + 72) * 2), (h - Math.min(104, h / 3)) / (model.maxY + 52));
+    const s = Math.min(1.1, (w - Math.min(48, w / 4)) / ((model.maxX + 72) * 2), (h - Math.min(104, h / 3)) / (model.maxY + 88));
     zoomFloor = Math.min(s, 0.12);
     cameraMode = 'fit';
-    move({ x: w / 2, y: Math.max(42, (h - model.maxY * s) / 2 - 12), s });
+    move({ x: w / 2, y: Math.max(61, Math.min(110, h * .19)), s });
   }
   function zoom(factor, pivotX = w / 2, pivotY = h / 2) {
     cameraMode = 'manual';
@@ -152,6 +184,7 @@ export function createGraph(container, { onSelect } = {}) {
     for (const [name, value] of Object.entries(defaults)) colors[name] = style.getPropertyValue('--graph-' + name).trim() || value;
     badge.style.background = colors['control-bg'];
     badge.style.color = colors.text;
+    if(w&&(!oldW||(oldW<600)!==(w<600))&&!showingAll&&fullPaths.length>6)rebuild();
     if (cameraMode === 'fit' || !oldW || !oldH) fit();
     else if (cameraMode === 'focus' && cursor) locate(cursor, false);
     else if (w !== oldW || h !== oldH) pan((w - oldW) / 2, (h - oldH) / 2);
@@ -184,62 +217,57 @@ export function createGraph(container, { onSelect } = {}) {
     const active = hover || cursor || selected;
     const branch = new Set();
     for (let n = active; n; n = n.parent) branch.add(n);
-    // Batch edges and circles. Cull offscreen parts at zoomed scales, including curved-edge extents.
-    const edges = [new Path2D(), new Path2D()];
-    const dots = { root: new Path2D(), folder: new Path2D(), file: new Path2D() };
-    const labels = [];
-    for (const row of model.rows) {
-      const rowY = row[0].y * s + y;
-      if (rowY < -22 || rowY > h + 100 * s + 22) continue;
-      for (const n of row) {
-        const nx = n.x * s + x;
-        const p = n.parent;
-        if (p) {
-          const px = p.x * s + x, py = p.y * s + y;
-          if ((nx >= -6 || px >= -6) && (nx <= w + 6 || px <= w + 6) && py <= h + 6) {
-            const e = edges[branch.has(n) ? 1 : 0], middle = (py + rowY) / 2;
-            e.moveTo(px, py);
-            e.bezierCurveTo(px, middle, nx, middle, nx, rowY);
+    const edges=[new Path2D(),new Path2D()], rendered=[];
+    const labelShape=(n)=>n.kind==='root'||s>=.32||n===active||n===selected;
+    for(const row of model.rows){
+      const yy=row[0].y*s+y;
+      if(yy<-32||yy>h+100*s+42)continue;
+      for(const node of row){
+        const xx=node.x*s+x,parent=node.parent;
+        const highlighted=branch.has(node);
+        const pill=labelShape(node),half=pill?(node.kind==='root'?15:12):radius(node,s);
+        if(parent){
+          const px=parent.x*s+x,py=parent.y*s+y;
+          if((xx>=-100||px>=-100)&&(xx<=w+100||px<=w+100)&&py<=h+20){
+            const path=edges[highlighted?1:0];
+            const from=py+(labelShape(parent)?(parent.kind==='root'?15:12):radius(parent,s));
+            const to=yy-half;
+            if(to>from+2){
+              const middle=(from+to)/2,sign=Math.sign(xx-px),bend=Math.min(8,Math.abs(xx-px)/2,(to-from)/5);
+              path.moveTo(px,from);
+              if(!sign){path.lineTo(xx,to);}
+              else{
+                path.lineTo(px,middle-bend);path.quadraticCurveTo(px,middle,px+sign*bend,middle);
+                path.lineTo(xx-sign*bend,middle);path.quadraticCurveTo(xx,middle,xx,middle+bend);path.lineTo(xx,to);
+              }
+              if(pill&&to-from>8){path.moveTo(xx-4,to-4);path.lineTo(xx,to);path.lineTo(xx+4,to-4);}
+            }else{path.moveTo(px,py);path.lineTo(xx,yy);}
           }
         }
-        if (nx < -64 || nx > w + 64 || rowY > h + 20) continue;
-        const r = radius(n, s);
-        dots[n.kind].moveTo(nx + r, rowY);
-        dots[n.kind].arc(nx, rowY, r, 0, Math.PI * 2);
-        if (n.kind !== 'root' && (n === cursor || n === selected || n === hover || (s >= 0.56 && n.kind === 'folder') || s >= 0.81)) labels.push({ n, nx, ny: rowY, r });
+        if(xx>=-110&&xx<=w+110&&yy>=-24&&yy<=h+24)rendered.push({node,xx,yy,pill,half});
       }
     }
-    ctx.lineWidth = s < 0.2 ? 0.6 : 1;
-    ctx.globalAlpha = s < 0.15 ? .42 : .75;
-    ctx.strokeStyle = colors.edge;
-    ctx.stroke(edges[0]);
-    ctx.globalAlpha = .9;
-    ctx.strokeStyle = colors.selected;
-    ctx.lineWidth = 1.65;
-    ctx.stroke(edges[1]);
-    ctx.globalAlpha = 1;
-    for (const k of Object.keys(dots)) { ctx.fillStyle = colors[k]; ctx.fill(dots[k]); }
-    for (const { n, nx, ny, r } of labels) {
-      const emphasis = n === active || n === selected;
-      if (emphasis) {
-        ctx.beginPath();ctx.arc(nx, ny, r + 4, 0, 2 * Math.PI);
-        ctx.lineWidth = 1.6;ctx.strokeStyle = colors.selected;ctx.stroke();
+    ctx.lineJoin='round';ctx.lineCap='round';
+    ctx.lineWidth=s<.2?.7:1.15;ctx.strokeStyle=colors.edge;ctx.stroke(edges[0]);
+    ctx.lineWidth=1.65;ctx.strokeStyle=colors.selected;ctx.stroke(edges[1]);
+    for(const {node,xx,yy,pill,half} of rendered){
+      const root=node.kind==='root',folder=node.kind==='folder';
+      const activeNode=node===active||node===selected;
+      if(!pill){
+        ctx.beginPath();ctx.arc(xx,yy,half,0,Math.PI*2);ctx.fillStyle=colors[node.kind];ctx.fill();continue;
       }
-      let name = n.name;
-      const size = n.kind === 'root' ? 14 : clamp(s * 12, 10, 13);
-      ctx.font = (emphasis || n.kind === 'root' ? '600 ' : '500 ') + size + 'px system-ui,sans-serif';
-      const max = n.kind === 'root' ? Math.min(w - 32, 240) : emphasis ? Math.min(w - 32, 240) : 121 * s;
-      if (ctx.measureText(name).width > max) {
-        const chars = [...name];
-        while (chars.length && ctx.measureText(chars.join('') + '…').width > max) chars.pop();
-        name = chars.join('') + '…';
+      let name=root?'Repository':node.name;
+      const size=root?12:11;
+      ctx.font=(root||folder||activeNode?'650 ':'500 ')+size+'px system-ui,sans-serif';
+      const max=root?128:Math.max(38,Math.min(145,124*s-8));
+      if(ctx.measureText(name).width>max){
+        const chars=[...name];while(chars.length&&ctx.measureText(chars.join('')+'…').width>max)chars.pop();name=chars.join('')+'…';
       }
-      const textY = ny + r + size + 6;
-      ctx.textAlign = 'center';ctx.lineJoin = 'round';
-      ctx.strokeStyle = colors.background;ctx.lineWidth = 5;
-      ctx.strokeText(name, nx, textY);
-      ctx.fillStyle = emphasis ? colors.selected : colors.text;
-      ctx.fillText(name, nx, textY);
+      const width=ctx.measureText(name).width+(root?26:18);
+      ctx.beginPath();ctx.roundRect(xx-width/2,yy-half,width,half*2,root?15:10);
+      ctx.fillStyle=root?'#18384d':activeNode?'#daeaf4':folder?'#edf4f8':'#fff';ctx.fill();
+      if(!root){ctx.strokeStyle=activeNode?'#42687d':'#a7b8c2';ctx.lineWidth=activeNode?1.45:1;ctx.stroke();}
+      ctx.fillStyle=root?'#fff':'#203744';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(name,xx,yy+.2);
     }
   }
   function radius(n, s) {
@@ -265,7 +293,7 @@ export function createGraph(container, { onSelect } = {}) {
       for (const n of [ns[a - 1], ns[a]]) {
         if (!n) continue;
         const dx = n.x * s + ox - x, dy = n.y * s + oy - y, dist = dx * dx + dy * dy;
-        if (dist <= Math.max(14, radius(n, s) + 8) ** 2 && dist < nearest) { best = n; nearest = dist; }
+        if ((dist <= Math.max(14, radius(n, s) + 8) ** 2 || ((n.kind==='root'||s>=.32)&&Math.abs(dx)<=Math.max(35,Math.min(65,65*s))&&Math.abs(dy)<=16)) && dist < nearest) { best = n; nearest = dist; }
       }
     }
     return best;
@@ -282,10 +310,16 @@ export function createGraph(container, { onSelect } = {}) {
   }
   function select(node) {
     if (!node) return;
+    if(node.kind==='folder'&&!showingAll&&fullPaths.length>6){
+      const path=node.path;showingAll=true;rebuild();locate(model.byPath.get(path));return;
+    }
     locate(node);
     if (node.kind === 'file') { selected = node; onSelect?.(node.path); invalidate(); }
   }
-  function focus(path) { return locate(model?.byPath.get(path)); }
+  function focus(path) {
+    if(path&&!model?.byPath.has(path)&&fullPaths.includes(path)){showingAll=true;rebuild();}
+    return locate(model?.byPath.get(path));
+  }
 
   listener(canvas, 'wheel', e => {
     if (!model) return;
@@ -358,12 +392,13 @@ export function createGraph(container, { onSelect } = {}) {
   return {
     render({ repo, paths, selected: selection } = {}) {
       const label = typeof repo === 'string' ? repo : repo?.fullName || repo?.full_name || repo?.name;
-      if (!model || key !== label || source !== paths) {
-        key = label;
-        source = paths;
-        model = repo ? layoutGraph(repo, paths) : null;
-        selected = cursor = hover = null;
-        fit();
+      const signature=paths?.join('\0');
+      if (!model || key !== label || source !== signature) {
+        const different=key!==label;
+        key=label;source=signature;fullPaths=paths||[];
+        if(different)showingAll=false;
+        rebuild();
+        if(different||cameraMode==='fit')fit();
       }
       selected = typeof selection === 'string' ? model?.byPath.get(selection) : null;
       badgeText(cursor || selected);

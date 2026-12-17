@@ -53,19 +53,58 @@ function overview(text) {
   return clean(text, 8000).replace(/^ {0,3}(?:\x60{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}(?:\x60{3,}|~{3,})[^\n]*$/gm, '').split(/\r?\n/)
     .map((s) => s.trim()).find((s) => s.length >= 25 && !/^(?:[#<>!\x60|>\[\-]|https?:)/i.test(s))?.slice(0, 250) ?? '';
 }
+const GUIDE_STRUCTURE = {
+  en:['Core structure','Likely entry points','Implementation','Documentation','Tests & automation','Declared scripts','Declared tools','Read the linked files to confirm the suggested roles. Folder names alone do not prove how code runs.'],
+  hinglish:['Core structure','Possible entry points','Implementation','Documentation','Tests aur automation','Defined scripts','Declared tools','Roles confirm karne ke liye files kholo. Folder name se runtime flow assume mat karo.'],
+  zh:['核心结构','可能的入口','实现','文档','测试与自动化','声明的脚本','声明的工具','请查阅文件以确认角色。目录名称无法证明运行流程。'],
+  fr:['Structure principale','Points d’entrée probables','Implémentation','Documentation','Tests et automatisation','Scripts déclarés','Outils déclarés','Consultez les fichiers pour confirmer ces rôles : les noms ne prouvent pas le flux d’exécution.'],
+  ru:['Основная структура','Вероятные точки входа','Реализация','Документация','Тесты и автоматизация','Объявленные скрипты','Объявленные инструменты','Откройте файлы и проверьте роли: имена папок не доказывают порядок выполнения.'],
+  es:['Estructura principal','Posibles puntos de entrada','Implementación','Documentación','Pruebas y automatización','Scripts declarados','Herramientas declaradas','Consulta los archivos para confirmar esos roles: los nombres no demuestran el flujo de ejecución.']
+};
+export function guideManifestPaths(files) {
+  return pathsOf(files).filter(path=>MANIFEST.test(path)).sort((a,b)=>a.split('/').length-b.split('/').length||a.localeCompare(b)).slice(0,5);
+}
+function declaredTools(manifests){
+  const items=[];
+  for(const manifest of Array.isArray(manifests)?manifests:[]){
+    const {path,content}=manifest??{};
+    if(typeof path!=='string'||typeof content!=='string'||content.length>256*1024)continue;
+    if(/(?:^|\/)package\.json$/i.test(path)){
+      try{
+        const value=JSON.parse(content), names=record=>record&&typeof record==='object'&&!Array.isArray(record)?Object.keys(record):[];
+        items.push({path,scripts:names(value.scripts).slice(0,7),tools:[...new Set([...names(value.dependencies),...names(value.devDependencies)])].slice(0,9)});
+      }catch{/* An invalid manifest does not support tooling claims. */}
+    }else if(/(?:^|\/)(?:pyproject\.toml|requirements[^/]*\.txt)$/i.test(path)){
+      const groups=[...content.matchAll(/^\[tool\.([\w-]+)(?:\.[^\]]+)?\]/gm)].map(match=>match[1]);
+      const packages=/(?:^|\/)requirements[^/]*\.txt$/i.test(path)
+        ? content.split('\n').map(line=>line.match(/^([\w.-]+)(?=\s*(?:[<>=!~;\[]|$))/)?.[1]).filter(Boolean):[];
+      items.push({path,scripts:[],tools:[...new Set([...groups,...packages])].slice(0,9)});
+    }
+  }
+  return items;
+}
 export function buildGuide(repo = {}, {readme, files, manifests, complete} = {}, locale = 'en') {
   if (!Object.hasOwn(LANG, locale)) locale = 'en';
   const [,purpose,start,tools,verify,unknown,review,trace,filesLabel,manifestLabel,testLabel,ciLabel,coverageLabel,full,partial,caveat] = LANG[locale];
-  const paths = [...new Set(pathsOf(files))], docs = paths.filter((p) => /(?:^|\/)(?:readme|getting-started|quickstart)(?:\.|\/|$)/i.test(p));
-  const manifestPaths = [...new Set([...paths.filter((p) => MANIFEST.test(p)), ...pathsOf(manifests)])];
-  const entries = paths.filter((p) => ENTRY.test(p)).sort((a,b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
-  const snippet = overview(readmeText(readme)), desc = clean(repo.description);
-  const observedTests = paths.filter((p) => TEST.test(p)), observedCi = paths.filter((p) => CI.test(p));
+  const [structure,entryLabel,implementation,documentation,verification,scriptsLabel,declaredLabel,rolesNote]=GUIDE_STRUCTURE[locale];
+  const paths=[...new Set(pathsOf(files))];
+  const docs=paths.filter(p=>/(?:^|\/)(?:readme|getting-started|quickstart)(?:\.|\/|$)|^docs\//i.test(p));
+  const entries=paths.filter(p=>ENTRY.test(p)).sort((a,b)=>a.split('/').length-b.split('/').length||a.localeCompare(b));
+  const manifestPaths=guideManifestPaths(paths);
+  const observedTests=paths.filter(p=>TEST.test(p)),observedCi=paths.filter(p=>CI.test(p));
+  const code=paths.filter(p=>/\.(?:mjs|cjs|jsx?|tsx?|py|go|rs|java|kt|swift|rb|cs|php)$/i.test(p)&&!TEST.test(p)&&!CI.test(p)&&!entries.includes(p));
+  const areas=[...new Set(code.map(p=>p.includes('/')?p.split('/')[0]:p))];
+  const tooling=declaredTools(manifests).flatMap(({path,scripts,tools:list})=>[
+    scripts.length?scriptsLabel+' ('+path+'): '+scripts.map(v=>clean(v,80)).join(', '):'',
+    list.length?declaredLabel+' ('+path+'): '+list.map(v=>clean(v,80)).join(', '):''
+  ]).filter(Boolean);
+  const summary=overview(readmeText(readme));
   return {locale, sections: [
-    {title: purpose, body: [desc && ('GitHub: ' + desc), snippet && ('README: ' + snippet)].filter(Boolean).join('\n') || unknown},
-    {title: start, body: [review, trace, list([...docs.slice(0,2), ...entries.slice(0,3), ...observedTests.slice(0,1)], 6)].join('\n')},
-    {title: tools, body: [clean(repo.language), manifestLabel + ': ' + list(manifestPaths), filesLabel + ': ' + paths.length].filter(Boolean).join('\n')},
-    {title: verify, body: [coverageLabel + ': ' + (complete === true ? full : partial), testLabel + ': ' + observedTests.length + ' (' + list(observedTests, 3) + ')', ciLabel + ': ' + observedCi.length + ' (' + list(observedCi, 3) + ')', caveat].join('\n')}
+    {title:start,body:[review,...(docs.length?[documentation+': '+list(docs,2)]:[]),...(entries.length?[entryLabel+': '+list(entries,4)]:[]),trace].join('\n')},
+    {title:purpose,body:summary ? 'README: '+summary : (clean(repo.description)?'GitHub: '+clean(repo.description):unknown)},
+    {title:structure,body:[entryLabel+': '+list(entries,4),implementation+': '+list(areas,5),documentation+': '+list(docs,3),verification+': '+list([...observedTests,...observedCi],4),rolesNote].join('\n')},
+    {title:tools,body:[clean(repo.language),manifestLabel+': '+list(manifestPaths),...tooling,filesLabel+': '+paths.length].filter(Boolean).join('\n')},
+    {title:verify,body:[coverageLabel+': '+(complete===true?full:partial),testLabel+': '+observedTests.length+' ('+list(observedTests,3)+')',ciLabel+': '+observedCi.length+' ('+list(observedCi,3)+')',caveat].join('\n')}
   ]};
 }
 
