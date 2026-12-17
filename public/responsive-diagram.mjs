@@ -1,9 +1,10 @@
 import {layoutGraph} from './graph.mjs';
+import {arrowGlyph,connectorPath} from './diagram-arrow.mjs';
 
 export function planDiagram(repo,paths,width,height=Infinity){
   const tree=layoutGraph(repo,paths);
   const cols=Math.max(1,Math.floor((width-16)/112));
-  const rowSpace=64,chartHeight=tree.rows.length*rowSpace+20;
+  const rowSpace=82,chartHeight=tree.rows.length*rowSpace+20;
   const compact=tree.root.span<=cols&&tree.rows.length<=9&&chartHeight<=height;
   if(compact)return {tree,cols,compact,chartHeight,rowSpace,groups:[]};
   const groups=[], pending=[tree.root];
@@ -58,7 +59,7 @@ export function createGraph(container,{onSelect}={}){
   function path(image,value){
     const line=svg('path');line.setAttribute('d',value);line.setAttribute('vector-effect','non-scaling-stroke');image.append(line);
   }
-  function down(image,x,y,scale=1){path(image,'M'+(x-3*scale)+','+(y-4)+' L'+x+','+y+' L'+(x+3*scale)+','+(y-4));}
+  function down(image,x,y,width=18){image.append(arrowGlyph(doc,{x,y,width}));}
   function paintCompact(){
     const stage=make('div','fitted-compact');
     stage.style.height=plan.chartHeight+'px';
@@ -70,8 +71,8 @@ export function createGraph(container,{onSelect}={}){
     const image=edgeLayer('0 0 '+chartWidth+' '+plan.chartHeight);
     for(const row of plan.tree.rows)for(const node of row){
       if(!node.parent)continue;
-      const x=nx(node),y=ny(node)-17,px=nx(node.parent),py=ny(node.parent)+17,middle=(py+y)/2;
-      path(image,'M'+px+','+py+' V'+middle+' H'+x+' V'+y);down(image,x,y);
+      const x=nx(node),tip=ny(node)-24,px=nx(node.parent),py=ny(node.parent)+24;
+      path(image,connectorPath(px,py,x,tip-12));down(image,x,tip);
     }
     stage.append(image);
     for(const row of plan.tree.rows)for(const node of row){
@@ -94,11 +95,11 @@ export function createGraph(container,{onSelect}={}){
       const children=item.children.slice(i,i+plan.cols);
       const row=make('div','fitted-node-row');
       row.style.gridTemplateColumns='repeat('+children.length+', minmax(0, 1fr))';
-      const arrows=edgeLayer('0 0 1000 30');arrows.classList.add('fitted-row-arrows');
-      const left=500/children.length,right=1000-left;
-      path(arrows,'M500,0 V11 M'+left+',11 H'+right);
+      const arrows=edgeLayer('0 0 1000 47');arrows.classList.add('fitted-row-arrows');
+      const xScale=1000/Math.max(1,Math.min(width-12,1088)-8);
       children.forEach((node,index)=>{
-        const x=(index+.5)*1000/children.length;path(arrows,'M'+x+',11 V29');down(arrows,x,29,6);
+        const x=(index+.5)*1000/children.length;
+        path(arrows,connectorPath(500,5,x,32,8*xScale));down(arrows,x,44,18*xScale);
         row.append(button(node));
       });
       section.append(arrows,row);

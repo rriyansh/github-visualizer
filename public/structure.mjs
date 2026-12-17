@@ -1,4 +1,5 @@
 import {layoutGraph} from './graph.mjs';
+import {arrowGlyph} from './diagram-arrow.mjs';
 
 export function listStructure(paths, open = null) {
   const {root}=layoutGraph('',paths);
@@ -52,7 +53,7 @@ export function createStructure(container,selectFile){
         rail.style.setProperty('--lane',String(railDepth));item.append(rail);
       }
       const branch=doc.createElement('i');branch.className='structure-branch';branch.setAttribute('aria-hidden','true');
-      if(mode==='flow')branch.innerHTML='<svg viewBox="0 0 8 8" width="8" height="8" focusable="false"><path d="M1 1l4 3-4 3" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      if(mode==='flow')branch.append(arrowGlyph(doc,{horizontal:true,width:18,height:24}));
       item.append(branch);
       const interactive=mode==='tree'||node.kind==='file';
       const row=doc.createElement(interactive?'button':'div');row.className='structure-node';row.dataset.kind=node.kind;

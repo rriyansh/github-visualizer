@@ -197,3 +197,30 @@
 .fitted-reset{position:absolute;right:.7rem;bottom:.55rem;z-index:2}
 .workspace .info{background:#fcfaf7;color:#232629}
 .workspace .source{background:#fffdfa;color:#242729;border-color:#e0dbd3}
+
+/* Draw a visible border around every vertex and leave space for the arrow tip. */
+.workspace .fitted-node,.workspace .structure-scroll[data-mode=flow] .structure-node[data-kind=folder],.workspace .flow-start{
+  background:#fff;color:#172d40;border:1.5px solid #527185;box-shadow:none
+}
+.workspace .fitted-node-root,.workspace .flow-start{border-color:#173a55;color:#173a55}
+.workspace .fitted-node-folder,.workspace .structure-scroll[data-mode=flow] .structure-node[data-kind=folder]{border-color:#2e607e;color:#173a55}
+.workspace .fitted-node[aria-current=true]{background:#fff;border:2px solid #1d5073;color:#16344b;box-shadow:none}
+.workspace .fitted-arrows path{stroke:#415d72;stroke-width:1.5}
+.workspace .fitted-arrows .material-edge-arrow path,.workspace .structure-scroll[data-mode=flow] .material-edge-arrow path{stroke:none;fill:currentColor;color:#29465e}
+.workspace .fitted-row-arrows{height:47px}
+.workspace .structure-scroll[data-mode=flow]{--gutter:2.15rem}
+.workspace .structure-scroll[data-mode=flow] .structure-item{padding-block:.37rem;--stem:#557185}
+.workspace .structure-scroll[data-mode=flow] .structure-branch svg.is-horizontal{
+  right:-1px;top:50%;transform:translateY(-50%) rotate(-90deg);color:#29465e;
+}
+.workspace .structure-scroll[data-mode=flow] .structure-branch:before{right:2px;border-bottom-left-radius:7px}
+.workspace .structure-scroll[data-mode=flow] .structure-node[data-kind=file]{color:#20394b}
+
+/* No cast or colored shadows on controls, including hover and active states. */
+.workspace button,.landing button,.workspace a.glass,.workspace select.glass,
+.workspace .mode-dock,.workspace .mode-indicator,.workspace .fitted-reset{
+  box-shadow:none!important;text-shadow:none!important;
+}
+.workspace .structure-scroll[data-mode=flow] .structure-node[data-kind=file]{
+  border:1.4px solid #647e90;background:#fff;color:#20394b;box-shadow:none
+}
