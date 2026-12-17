@@ -14,8 +14,8 @@ Open **http://127.0.0.1:3000/**. No npm dependency install, Docker, database, lo
 
 ## What you can do
 
-- Switch between the cursor-zoomable **Diagram**, the progressive-scroll **Flowchart**, and the collapsible **File Tree**. Each view reflects the selected commit. Click a file to inspect it, then use First, Previous, Next, or Latest to navigate its changes.
-- Inspect source at a specific commit and see authors and added/deleted line counts. Binary files, symlinks, and oversized text files are not previewed.
+- Switch between the scrollable **Diagram**, the progressive-scroll **Flowchart**, and the collapsible **File Tree**. Large diagrams keep their labels readable; use the scrollbars or trackpad to move around, **Fit** for an overview, and Ctrl + wheel or +/− to zoom. Each view reflects the selected commit. Click a file to inspect it, then use First, Previous, Next, or Latest to navigate its changes.
+- Inspect source at a specific commit and see authors and added/deleted line counts. Syntax colors are available for Python, JavaScript/TypeScript, JSON, shell, C/C++, Go, and Rust; other files keep their plain text. Binary files, symlinks, and oversized text files are not previewed.
 - See the public owner profile and a GitHub-style UTC heatmap for the imported repository history, not the owner's global profile.
 - Read the repository guide in English, Hinglish, Chinese, French, Russian or Spanish. The guide uses README and file-path evidence; it is not a code audit.
 - Copy a commit-pinned share link or a bounded AI context packet with repository metadata, a clone command, and available README/source excerpts. The app does not contact an AI service or execute the copied commands.

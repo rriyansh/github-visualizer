@@ -66,37 +66,63 @@ export function cursorZoomFactor(delta, mode=0, height=0) {
   return Number.isFinite(pixels)?Math.exp(clamp(-pixels*.0028,-.8,.8)):1;
 }
 
+const FIT_PAD_X = 24;
+const PAD_X = 104;
+const PAD_TOP = 70;
+const PAD_BOTTOM = 64;
+const LARGE_FILE_COUNT = 18000;
+
+export function diagramViewport(model, width, height, mode = 'readable', scale) {
+  const { maxX, maxY } = model;
+  const fitScale = Math.min(1.1,
+    Math.max(1, width - FIT_PAD_X * 2) / Math.max(1, maxX * 2 + 140),
+    Math.max(1,height - PAD_TOP - PAD_BOTTOM) / Math.max(1, maxY));
+  const s = scale ?? (mode === 'fit' ? fitScale : Math.max(1, fitScale));
+  const padded = mode === 'manual' || mode === 'focus';
+  const ox = Math.max(width / 2, maxX * s + (mode === 'fit' ? 0 : padded ? Math.max(width / 2, PAD_X) : PAD_X));
+  const oy = padded ? Math.max(height / 2, PAD_TOP) : PAD_TOP;
+  return {
+    s, ox, oy, fitScale,
+    width: mode === 'fit' ? width : Math.ceil(ox * 2),
+    height: mode === 'fit' ? height : Math.max(height, Math.ceil(oy + maxY * s + (padded ? Math.max(height / 2, PAD_BOTTOM) : PAD_BOTTOM)))
+  };
+}
+
 export function createGraph(container, { onSelect } = {}) {
   const doc = container.ownerDocument;
   const win = doc.defaultView;
   const create = (tag, cls) => { const node = doc.createElement(tag); node.className = cls; return node; };
   const shell = create('div', 'repo-graph');
   const canvas = create('canvas', 'repo-graph-canvas');
+  const viewport = create('div', 'repo-graph-scroll');
+  const extent = create('div', 'repo-graph-extent');
   const toolbar = create('div', 'repo-graph-toolbar');
   const badge = create('div', 'repo-graph-badge');
   const status = create('span', 'repo-graph-status');
   const summary=create('span','diagram-summary');
-  let showingAll=false, fullPaths=[], overviewCount=0, visibleCount=0, viewButton;
+  let showingAll=true, fullPaths=[], viewButton, compact=false;
   const ctx = canvas.getContext('2d');
   const oldPosition = container.style.position;
   const positionWasStatic = win.getComputedStyle(container).position === 'static';
   if (positionWasStatic) container.style.position = 'relative';
   const listeners = [];
-  let model, key, source, selected, cursor, hover, frame, animation, cameraMode = 'fit';
+  let model, key, source, selected, cursor, hover, frame, cameraMode = 'readable';
   let w = 0, h = 0, dpr = 1, dead = false, zoomFloor = 0.000001;
-  let level = { x: 0, y: 0, s: 1 };
+  let level = { x: 0, y: 0, s: 1 }, world;
   const fingers = new Map();
   let gesture = null, moved = false;
   const colors = {};
   shell.style.cssText = 'min-height:280px;position:absolute;inset:0;overflow:hidden;isolation:isolate';
-  canvas.style.cssText = 'display:block;width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:grab;outline-offset:-3px';
-  toolbar.style.cssText = 'position:absolute;right:12px;bottom:12px;display:flex;gap:4px';
+  viewport.style.cssText = 'position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;scrollbar-color:#7193a9 #e8f1f7;scrollbar-width:thin;scrollbar-gutter:stable';
+  extent.style.cssText = 'position:relative';
+  canvas.style.cssText = 'display:block;position:sticky;top:0;left:0;touch-action:none;cursor:grab;outline-offset:-3px';
+  toolbar.style.cssText = 'position:absolute;right:18px;bottom:18px;display:flex;gap:4px';
   badge.style.cssText = 'position:absolute;left:12px;top:12px;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;pointer-events:none;padding:5px 9px;border-radius:9px;font-size:12px';
   status.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
   status.setAttribute('aria-live', 'polite');
   canvas.tabIndex = 0;
   canvas.setAttribute('role', 'group');
-  canvas.setAttribute('aria-label', 'Repository map. Use arrows to move between files and folders, Enter to select a file, plus or minus to zoom, Home to fit.');
+  canvas.setAttribute('aria-label', 'Repository map. Use arrows to move between files and folders, Enter to select a file, plus or minus to zoom, Page Up or Page Down to scroll, Shift with Page Up or Page Down to scroll horizontally, and Home to reset.');
   const listener = (target, event, handler, options) => {
     target.addEventListener(event, handler, options);
     listeners.push(() => target.removeEventListener(event, handler, options));
@@ -115,68 +141,86 @@ export function createGraph(container, { onSelect } = {}) {
   button('−', 'Zoom out', () => zoom(1 / 1.45));
   button('+', 'Zoom in', () => zoom(1.45));
   button('Fit', 'Fit current diagram', () => fit());
+  button('Reset', 'Reset readable diagram view', () => reset());
   viewButton=button('All files','Show full diagram',()=>{
-    showingAll=!showingAll;rebuild();fit();
+    showingAll=!showingAll;rebuild();reset();
   });
-  shell.append(canvas, toolbar, badge, status,summary);
+  extent.append(canvas);
+  viewport.append(extent);
+  shell.append(viewport, toolbar, badge, status,summary);
   container.replaceChildren(shell);
 
   function rebuild(){
-    if(!key)return;
-    const preview=diagramOverview(fullPaths,w<600?4:8);
-    overviewCount=preview.total;visibleCount=preview.paths.length;
-    const compact=!showingAll&&fullPaths.length>6;
-    model=layoutGraph(key,compact?preview.paths:fullPaths);
+    compact=!showingAll&&fullPaths.length>LARGE_FILE_COUNT;
+    const preview=compact?diagramOverview(fullPaths,128):null;
+    model=key?layoutGraph(key,compact?preview.paths:fullPaths):null;
     cursor=hover=null;
-    summary.textContent=compact?(visibleCount===overviewCount?'Overview · select a folder to explore':'Overview · '+visibleCount+' of '+overviewCount+' top-level entries'):'';
-    summary.hidden=!compact;
-    viewButton.hidden=fullPaths.length<=6;
-    viewButton.textContent=showingAll?'Overview':'All files';
-    viewButton.setAttribute('aria-label',showingAll?'Show diagram overview':'Show full diagram');
+    viewButton.hidden=fullPaths.length<=LARGE_FILE_COUNT;
+    viewButton.textContent=compact?'All files':'Overview';
+    viewButton.setAttribute('aria-label',compact?'Show full diagram':'Show diagram overview');
+  }
+  function updateSummary(){
+    const overflowX=viewport.scrollWidth>viewport.clientWidth+1;
+    const overflowY=viewport.scrollHeight>viewport.clientHeight+1;
+    summary.textContent=compact?'Large repository overview · select a folder to explore':overflowX||overflowY?'Scroll or drag to explore':'';
+    summary.hidden=!summary.textContent;
+  }
+  const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+  function camera(to, animate = false) {
+    if (!model || !w || !h) return;
+    // Only the extent grows with the repository. The sticky canvas never exceeds the viewport.
+    world=diagramViewport(model,w,h,cameraMode,to.s);
+    extent.style.width=world.width+'px';
+    extent.style.height=world.height+'px';
+    const left=world.ox-to.x, top=world.oy-to.y;
+    if (animate && !reduced.matches) {
+      viewport.scrollTo({left,top,behavior:'smooth'});
+    } else {
+      viewport.scrollTo({left,top,behavior:'instant'});
+    }
+    syncScroll();
+    updateSummary();
+  }
+  function syncScroll(){
+    if(!world)return;
+    level={x:world.ox-viewport.scrollLeft,y:world.oy-viewport.scrollTop,s:world.s};
+    invalidate();
+  }
+  function reset() {
+    cursor=hover=null;badgeText(selected);
+    if (!model || !w || !h) return;
+    cameraMode = 'readable';
+    const {s,oy,fitScale}=diagramViewport(model,w,h,cameraMode);
+    zoomFloor=Math.min(fitScale,.12);
+    camera({x:w/2,y:oy,s});
   }
   function fit() {
     if (!model || !w || !h) return;
-    const s = Math.min(1.1, (w - Math.min(48, w / 4)) / ((model.maxX + 72) * 2), (h - Math.min(104, h / 3)) / (model.maxY + 88));
-    zoomFloor = Math.min(s, 0.12);
     cameraMode = 'fit';
-    move({ x: w / 2, y: Math.max(61, Math.min(110, h * .19)), s });
+    const {s,oy}=diagramViewport(model,w,h,cameraMode);
+    zoomFloor=Math.min(s,.12);
+    camera({x:w/2,y:oy,s});
   }
   function zoom(factor, pivotX = w / 2, pivotY = h / 2) {
+    if (!model || !Number.isFinite(factor) || factor<=0) return;
     cameraMode = 'manual';
-    const s = clamp(level.s * factor, zoomFloor, 4.2);
-    const ratio = s / level.s;
-    move({ x: pivotX - (pivotX - level.x) * ratio, y: pivotY - (pivotY - level.y) * ratio, s });
+    const s = clamp(level.s * factor, zoomFloor, 4.2), ratio = s / level.s;
+    camera({x:pivotX-(pivotX-level.x)*ratio,y:pivotY-(pivotY-level.y)*ratio,s});
   }
   function pan(dx, dy) {
-    cameraMode = 'manual';
-    move({ x: level.x + dx, y: level.y + dy, s: level.s });
+    if (!world) return;
+    if (cameraMode==='fit') cameraMode='manual';
+    camera({ x: level.x + dx, y: level.y + dy, s: level.s });
   }
-  const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
-  function move(to, animate = false) {
-    if (animation) win.cancelAnimationFrame(animation);
-    animation = 0;
-    if (!animate || reduced.matches) { level = to; invalidate(); return; }
-    const from = level;
-    const begin = win.performance.now();
-    const step = (time) => {
-      const t = clamp((time - begin) / 300, 0, 1);
-      const eased = 1 - (1 - t) ** 3;
-      const s = from.s * (to.s / from.s) ** eased;
-      const x = from.x + (to.x - from.x) * eased;
-      const y = from.y + (to.y - from.y) * eased;
-      level = { x, y, s };
-      invalidate();
-      animation = t < 1 ? win.requestAnimationFrame(step) : 0;
-    };
-    animation = win.requestAnimationFrame(step);
-  }
+  listener(viewport,'scroll',syncScroll,{passive:true});
   function invalidate() {
     if (!frame && !dead) frame = win.requestAnimationFrame(() => { frame = 0; draw(); });
   }
   function resize() {
     const oldW = w;
     const oldH = h;
-    w = canvas.clientWidth; h = canvas.clientHeight;
+    w = viewport.clientWidth; h = viewport.clientHeight;
+    canvas.style.width = w + 'px'; canvas.style.height = h + 'px';
     dpr = Math.min(2, win.devicePixelRatio || 1);
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
     const style = win.getComputedStyle(shell);
@@ -184,14 +228,18 @@ export function createGraph(container, { onSelect } = {}) {
     for (const [name, value] of Object.entries(defaults)) colors[name] = style.getPropertyValue('--graph-' + name).trim() || value;
     badge.style.background = colors['control-bg'];
     badge.style.color = colors.text;
-    if(w&&(!oldW||(oldW<600)!==(w<600))&&!showingAll&&fullPaths.length>6)rebuild();
-    if (cameraMode === 'fit' || !oldW || !oldH) fit();
+    if (!oldW || !oldH) reset();
+    else if (cameraMode === 'readable'){
+      const {s}=diagramViewport(model||{maxX:0,maxY:0},w,h,cameraMode);
+      camera({x:level.x+(w-oldW)/2,y:level.y,s});
+    }
+    else if (cameraMode === 'fit') fit();
     else if (cameraMode === 'focus' && cursor) locate(cursor, false);
     else if (w !== oldW || h !== oldH) pan((w - oldW) / 2, (h - oldH) / 2);
     invalidate();
   }
   const observer = new win.ResizeObserver(resize);
-  observer.observe(shell);
+  observer.observe(viewport);
   function badgeText(node) {
     badge.hidden = !node || node.kind === 'root';
     badge.textContent = badge.hidden ? '' : node.name;
@@ -222,8 +270,16 @@ export function createGraph(container, { onSelect } = {}) {
     for(const row of model.rows){
       const yy=row[0].y*s+y;
       if(yy<-32||yy>h+100*s+42)continue;
-      for(const node of row){
-        const xx=node.x*s+x,parent=node.parent;
+      // Node and parent positions are nondecreasing across a row. Include edges
+      // crossing the viewport while skipping branches entirely outside it.
+      let low=0,high=row.length;
+      while(low<high){
+        const i=(low+high)>>1, n=row[i];
+        if(Math.max(n.x,n.parent?.x??n.x)*s+x < -110)low=i+1;else high=i;
+      }
+      for(let i=low;i<row.length;i++){
+        const node=row[i], xx=node.x*s+x,parent=node.parent;
+        if(Math.min(xx,parent?parent.x*s+x:xx)>w+110)break;
         const highlighted=branch.has(node);
         const pill=labelShape(node),half=pill?(node.kind==='root'?15:12):radius(node,s);
         if(parent){
@@ -256,8 +312,8 @@ export function createGraph(container, { onSelect } = {}) {
       if(!pill){
         ctx.beginPath();ctx.arc(xx,yy,half,0,Math.PI*2);ctx.fillStyle=colors[node.kind];ctx.fill();continue;
       }
-      let name=root?'Repository':node.name;
-      const size=root?12:11;
+      let name=node.name;
+      const size=root?14:s>=.9?13:11;
       ctx.font=(root||folder||activeNode?'650 ':'500 ')+size+'px system-ui,sans-serif';
       const max=root?128:Math.max(38,Math.min(145,124*s-8));
       if(ctx.measureText(name).width>max){
@@ -305,12 +361,12 @@ export function createGraph(container, { onSelect } = {}) {
     const s = clamp(Math.max(level.s, 1.12), zoomFloor, 4.2);
     badgeText(node);
     status.textContent = (node.path || node.name) + ', ' + node.kind;
-    move({ x: w / 2 - node.x * s, y: h / 2 - node.y * s, s }, animate);
+    camera({ x: w / 2 - node.x * s, y: h / 2 - node.y * s, s }, animate);
     return true;
   }
   function select(node) {
     if (!node) return;
-    if(node.kind==='folder'&&!showingAll&&fullPaths.length>6){
+    if(node.kind==='folder'&&compact){
       const path=node.path;showingAll=true;rebuild();locate(model.byPath.get(path));return;
     }
     locate(node);
@@ -322,7 +378,7 @@ export function createGraph(container, { onSelect } = {}) {
   }
 
   listener(canvas, 'wheel', e => {
-    if (!model) return;
+    if (!model || (!e.ctrlKey && !e.metaKey)) return;
     e.preventDefault();
     const p = point(e);
     zoom(cursorZoomFactor(e.deltaY,e.deltaMode,h), p.x, p.y);
@@ -335,7 +391,10 @@ export function createGraph(container, { onSelect } = {}) {
     if (e.button !== 0) return;
     canvas.focus({ preventScroll: true });
     canvas.setPointerCapture(e.pointerId);
-    if (fingers.size === 0) moved = false;
+    if (fingers.size === 0) {
+      moved = false;
+      viewport.scrollTo({left:viewport.scrollLeft,top:viewport.scrollTop,behavior:'instant'});
+    }
     else moved = true;
     const p = point(e);
     fingers.set(e.pointerId, p);
@@ -383,7 +442,12 @@ export function createGraph(container, { onSelect } = {}) {
       case ' ': case 'Enter': select(n); break;
       case '+': case '=': zoom(1.45); break;
       case '-': zoom(1 / 1.45); break;
-      case 'Home': cursor = hover = null; badgeText(selected); fit(); break;
+      case 'PageDown': case 'PageUp': {
+        const direction=e.key==='PageDown'?1:-1;
+        const distance=direction*(e.shiftKey?w:h)*.8;
+        pan(e.shiftKey?-distance:0,e.shiftKey?0:-distance); break;
+      }
+      case 'Home': reset(); break;
       default: return;
     }
     e.preventDefault();
@@ -396,21 +460,22 @@ export function createGraph(container, { onSelect } = {}) {
       if (!model || key !== label || source !== signature) {
         const different=key!==label;
         key=label;source=signature;fullPaths=paths||[];
-        if(different)showingAll=false;
+        if(different)showingAll=fullPaths.length<=LARGE_FILE_COUNT;
         rebuild();
-        if(different||cameraMode==='fit')fit();
+        if(different||!world)reset();
+        else if(cameraMode==='fit')fit();
+        else camera(level);
       }
       selected = typeof selection === 'string' ? model?.byPath.get(selection) : null;
       badgeText(cursor || selected);
       invalidate();
     },
-    focus, fit, zoom, pan,
+    focus, fit, reset, zoom, pan,
     destroy() {
       dead = true;
       observer.disconnect();
       for (const remove of listeners) remove();
       if (frame) win.cancelAnimationFrame(frame);
-      if (animation) win.cancelAnimationFrame(animation);
       shell.remove();
       if (positionWasStatic) container.style.position = oldPosition;
     }

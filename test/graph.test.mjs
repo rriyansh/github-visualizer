@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutGraph, cursorZoomFactor, diagramOverview } from '../public/graph.mjs';
+import { layoutGraph, cursorZoomFactor, diagramOverview, diagramViewport } from '../public/graph.mjs';
 
 test('normalizes GitHub tree entries into connected, deterministic hierarchy', () => {
   const paths = [{path:'src',type:'tree'}, {path:'src/main.js',type:'blob'}, 'docs/', 'src/lib/main.js', 'test/main.js', 'src/main.js', 'README.md'];
@@ -45,4 +45,30 @@ test('diagram overview represents top-level folders without flattening thousands
   assert.deepEqual(diagramOverview(['src/deep/index.js','src/app.ts','package.json','docs/how.md','README.md'],3),{
     paths:['docs/','src/','package.json'],total:4,
   });
+});
+
+test('readable default keeps labels full size and gives broad and deep trees scroll extent', () => {
+  const paths = Array.from({length: 400}, (_, i) => 'src/' + i + '/index.ts');
+  paths.push('a/b/c/d/e/f/file.ts');
+  const model = layoutGraph('test/wide', paths);
+  const readable = diagramViewport(model, 390, 330);
+  assert.equal(readable.s, 1);
+  assert.ok(readable.width > 390);
+  assert.ok(readable.height > 330);
+  assert.ok(readable.ox - model.maxX * readable.s >= 100);
+  assert.ok(readable.ox + model.maxX * readable.s <= readable.width - 100);
+  assert.ok(readable.oy + model.maxY * readable.s < readable.height);
+  const fit = diagramViewport(model, 390, 330, 'fit');
+  assert.deepEqual([fit.width, fit.height], [390, 330]);
+  assert.ok(fit.s < readable.s);
+  const focus = diagramViewport(model, 390, 330, 'focus', 1.12);
+  assert.ok(focus.ox-model.maxX*focus.s>=195);
+  assert.ok(focus.height-focus.oy-model.maxY*focus.s>=164.999999);
+});
+
+test('small trees stay centered at readable scale without unnecessary scrolling', () => {
+  const model=layoutGraph('test/small',['README.md','src/main.js']);
+  const view=diagramViewport(model,1100,500);
+  assert.deepEqual([view.width,view.height,view.ox],[1100,500,550]);
+  assert.ok(view.s>=1);
 });

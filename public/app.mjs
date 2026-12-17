@@ -1,6 +1,7 @@
 import {createGraph} from './graph.mjs';
 import {createStructure} from './structure.mjs';
 import {createViewDock} from './view-dock.mjs';
+import {tokenizeSyntax} from './syntax.mjs';
 import {contributionCalendar,buildGuide,guideManifestPaths,buildAiContext,isSafeContextPath,GUIDE_LOCALES} from './insights.mjs';
 
 const $ = id => document.getElementById(id);
@@ -230,7 +231,12 @@ function sourcePanel(page,revision){
     anchor.target='_blank';anchor.rel='noopener noreferrer';anchor.innerHTML=mark+'<span>Open</span>';anchor.setAttribute('aria-label','Open file on GitHub');page.append(anchor);
   }
   const content=element('div','Loading exact source…','quiet');content.setAttribute('role','status');page.append(content);
-  exact(path,sha).then(file=>{if(epoch===revision){const pre=element('pre',file.content||'(Empty file)','source');pre.tabIndex=0;content.replaceChildren(pre);}}).catch(error=>{if(epoch===revision)content.textContent=error.message;});
+  exact(path,sha).then(file=>{if(epoch===revision){const pre=element('pre','','source');
+    const code=element('code'),fragment=document.createDocumentFragment();
+    for(const [text,kind] of tokenizeSyntax(file.content||'(Empty file)',path)){
+      fragment.append(kind==='plain'?document.createTextNode(text):element('span',text,'syntax-'+kind));
+    }
+    code.append(fragment);pre.append(code);pre.tabIndex=0;content.replaceChildren(pre);}}).catch(error=>{if(epoch===revision)content.textContent=error.message;});
   const history=data.history.get(path)||[], nav=element('div','','jump');
   const positions=[history[0],history.findLast(x=>x.i<frame),history.find(x=>x.i>frame),history.at(-1)];
   function jump(row){stop();move(row.i,true);}

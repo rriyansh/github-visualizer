@@ -1,8 +1,3 @@
-@property --glass-edge-angle {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: -75deg;
-}
 @property --glass-light-angle {
   syntax: "<angle>";
   inherits: false;
@@ -15,7 +10,7 @@
   --glass-time:400ms;
   position:relative;
   isolation:isolate;
-  border:1px solid #d5d5d5;
+  border:1px solid transparent;
   border-radius:999px;
   background:#fff;
   color:#242424;
@@ -35,21 +30,6 @@
   background:linear-gradient(var(--glass-light-angle,-45deg),transparent 33%,#fff 47%,#fff8 50%,transparent 58%) 0% 50%/210% 190% no-repeat;
   transition:background-position 500ms var(--glass-ease),--glass-light-angle 500ms var(--glass-ease);
 }
-@supports (mask-composite:exclude) {
-  .workspace button.glass::after,.landing #visualize::after {
-    content:"";
-    pointer-events:none;
-    position:absolute;
-    inset:-1px;
-    border-radius:inherit;
-    padding:1px;
-    --glass-edge-angle:-75deg;
-    background:conic-gradient(from var(--glass-edge-angle,-75deg),#0004,transparent 7% 40%,#0005 50%,transparent 61% 94%,#0004),linear-gradient(#fff9,#fff8);
-    mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
-    mask-composite:exclude;
-    transition:--glass-edge-angle 500ms ease;
-  }
-}
 .workspace button.glass:focus-visible,.landing #visualize:focus-visible{outline:2px solid #282828;outline-offset:3px}
 .workspace button.glass:focus-visible::before,.landing #visualize:focus-visible::before{background-position:27% 50%}
 @media (hover:hover) {
@@ -60,15 +40,13 @@
     box-shadow:inset 0 1px 2px #0000000d,inset 0 -2px 2px #fffc,0 3px 4px -2px #0005;
   }
   .workspace button.glass:hover:not(:disabled)::before,.landing #visualize:hover:not(:disabled)::before{background-position:27% 50%}
-  .workspace button.glass:hover:not(:disabled)::after,.landing #visualize:hover:not(:disabled)::after{--glass-edge-angle:-125deg}
 }
 .workspace button.glass:active:not(:disabled),.landing #visualize:active:not(:disabled){
   transform:perspective(450px) rotateX(19deg) scale(.98);
   box-shadow:inset 0 2px 3px #0002,inset 0 -1px 2px #fff,0 2px 3px -2px #0005;
 }
 .workspace button.glass:active:not(:disabled)::before,.landing #visualize:active:not(:disabled)::before{background-position:54% 18%;--glass-light-angle:-15deg}
-.workspace button.glass:active:not(:disabled)::after,.landing #visualize:active:not(:disabled)::after{--glass-edge-angle:-75deg}
-.workspace .map-modes button[aria-pressed=true]{background:#fff;border-color:#707070;box-shadow:inset 0 0 0 1px #8d8d8d,0 3px 5px -3px #0005}
+.workspace .map-modes button[aria-pressed=true]{background:#fff;border-color:transparent;box-shadow:0 3px 6px -3px #0004}
 .landing #visualize[aria-busy=true],.workspace #copy-ai[aria-busy=true]{cursor:progress}
 .workspace .graph-tool{min-width:42px;min-height:42px;padding-inline:.64rem}
 @media (hover:none) and (pointer:coarse) {
@@ -103,8 +81,7 @@
 .workspace .tile[data-level="3"]{background:#328c52}
 .workspace .tile[data-level="4"]{background:#146437}
 
-/* Repeating 30-pixel grid from the supplied reference, behind graph and structure only. */
-.workspace .map-stage{background:#fff url('/dot-grid.svg') 0 0/30px 30px repeat}
+.workspace .map-stage{background:#fff}
 .workspace .graph{background:transparent;--graph-background:transparent;--graph-grid:transparent}
 
 /* Transition the owner summary out of the way when File Tree owns this panel. */
@@ -118,8 +95,8 @@
 .workspace button.glass:is(:hover,:active):not(:disabled),.landing #visualize:is(:hover,:active):not(:disabled){background-color:#fff;background-image:none}
 
 /* One glass dock. The active pill glides between controls and follows a drag. */
-.mode-dock{position:relative;isolation:isolate;display:flex;justify-content:center;gap:.13rem;max-width:100%;padding:.22rem;border:1px solid #d9e6ec;border-radius:999px;background:#fffffff0;touch-action:pan-y;user-select:none;box-shadow:0 2px 9px #192f4013}
-.mode-indicator{position:absolute;pointer-events:none;inset-block:.22rem;left:0;width:var(--dock-width,0px);border-radius:999px;border:1px solid #9bb9c9;background:#fff;box-shadow:inset 0 1px 2px #fff,0 2px 7px #193d5326;transform:translateX(var(--dock-left,0px));transition:transform .42s cubic-bezier(.22,1,.32,1),width .42s cubic-bezier(.22,1,.32,1)}
+.mode-dock{position:relative;isolation:isolate;display:flex;justify-content:center;gap:.13rem;max-width:100%;padding:.22rem;border:1px solid transparent;border-radius:999px;background:#fff;touch-action:pan-y;user-select:none;box-shadow:0 2px 9px #192f4013}
+.mode-indicator{position:absolute;pointer-events:none;inset-block:.22rem;left:0;width:var(--dock-width,0px);border-radius:999px;border:1px solid transparent;background:#fff;box-shadow:inset 0 1px 2px #fff,0 2px 7px #193d5326;transform:translateX(var(--dock-left,0px));transition:transform .42s cubic-bezier(.22,1,.32,1),width .42s cubic-bezier(.22,1,.32,1)}
 .mode-dock.is-dragging .mode-indicator{transition:transform .11s ease-out,width .11s ease-out}
 .workspace .map-modes .mode-dock button.glass{background:transparent!important;border-color:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;position:relative;z-index:1;min-width:0;padding-inline:clamp(.47rem,2vw,.9rem);transform:none!important}
 .workspace .map-modes .mode-dock button.glass::after,.workspace .map-modes .mode-dock button.glass::before{content:none}
@@ -147,3 +124,14 @@
 .guide-copy p{margin:.23rem 0;color:#333;overflow-wrap:anywhere}
 .diagram-summary{position:absolute;left:.75rem;bottom:.85rem;border-radius:.5rem;background:#ffffffeb;color:#415969;font-size:.72rem;padding:.24rem .46rem;max-width:calc(100% - 13rem);pointer-events:none}
 @media(max-width:400px){.diagram-summary{bottom:3.9rem;max-width:calc(100% - 1.5rem)}}
+
+
+/* Plain white glass: soft depth only, no decorative perimeter. Keyboard focus stays visible. */
+.workspace button.glass,.landing #visualize{border-color:transparent}
+.workspace .source{white-space:pre;background:#fbfdff;color:#20252c;tab-size:4;max-width:100%;overflow:auto}
+.workspace .source code{font:inherit}
+.workspace .syntax-keyword{color:#7038a2}
+.workspace .syntax-string{color:#9a3028}
+.workspace .syntax-comment{color:#386740}
+.workspace .syntax-number,.workspace .syntax-literal{color:#11599b}
+.workspace .syntax-operator{color:#414e61}
