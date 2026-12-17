@@ -1,4 +1,4 @@
-import {createGraph} from './graph.mjs';
+import {createGraph} from './responsive-diagram.mjs';
 import {createStructure} from './structure.mjs';
 import {createViewDock} from './view-dock.mjs';
 import {tokenizeSyntax} from './syntax.mjs';
