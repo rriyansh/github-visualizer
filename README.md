@@ -19,6 +19,9 @@ Open **http://127.0.0.1:3000/**. No npm dependency install, Docker, database, lo
 - See the public owner profile and a GitHub-style UTC heatmap for the imported repository history, not the owner's global profile.
 - Open **Code churn** to rank files by commits that touched them, filter to the latest 30 or 90 days in the imported replay, and inspect an exact source snapshot. Added and deleted line totals exclude binary changes; churn covers imported first-parent commits only. Renames are shown by their old and new paths.
 - Open **Walkthrough** to step through the selected commit’s visible file paths with Previous file and Next file. Each step highlights that path in the visualization and shows its read-only source when available.
+- Open **Dependencies** to see incoming and outgoing module links, coupling hotspots, and cycles. The app infers relative JavaScript and TypeScript imports without running the repo; you can attach a local JSON trace to include observed runtime links.
+- Open **Complexity** for a deterministic file heatmap based on function length and logic in sampled JavaScript, TypeScript, and Python source. It uses no AI.
+- Open **Bus factor** to compare contributor concentration across modules up to the selected commit. This is a commit-history signal, not a measure of actual team knowledge. See [analytics methodology and limits](docs/analytics.md).
 - Read the repository guide in English, Hinglish, Chinese, French, Russian or Spanish. The guide uses README and file-path evidence; it is not a code audit.
 - Copy a commit-pinned share link or a bounded AI context packet with repository metadata, a clone command, and available README/source excerpts. The app does not contact an AI service or execute the copied commands.
 - Get a notification and updated replay when a new default-branch commit is found. The visible, idle tab checks about every 90 seconds; GitHub's rate limits can delay updates.

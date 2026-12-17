@@ -36,10 +36,22 @@ test('history is ordered with exact SHA, author, binary marker and line changes'
   assert.equal(truncated,false);
   assert.deepEqual(commits.map(c=>c.sha),[first,head]);
   assert.equal(commits[0].author,'Test Author');
+  assert.match(commits[0].authorId,/^[a-f0-9]{64}$/);
+  assert.equal(commits[0].authorId,commits[1].authorId);
+  assert.equal(JSON.stringify(commits).includes('test@example.invalid'),false);
   assert.equal(commits[1].changes.find(c=>c.path==='bin.dat').status,'D');
   assert.equal(commits[0].changes.find(c=>c.path==='bin.dat').binary,true);
   assert.deepEqual(commits[1].changes.find(c=>c.path.includes('tab')),{
     path:'file with\ttab.txt',status:'M',added:2,deleted:1,binary:false});
+});
+test('different author emails use distinct opaque IDs even with identical Git names',async t=>{
+  const {cwd}=await fixture(t);
+  run(cwd,'config','user.email','second@example.invalid');
+  run(cwd,'commit','--allow-empty','-qm','another author with the same name');
+  const {commits}=await readHistory(join(cwd,'.git'),run(cwd,'rev-parse','HEAD'));
+  assert.equal(commits[0].author,commits.at(-1).author);
+  assert.notEqual(commits[0].authorId,commits.at(-1).authorId);
+  assert.equal(JSON.stringify(commits).includes('@example.invalid'),false);
 });
 test('readSource checks exact commit, relative paths and regular UTF-8 blobs',async t=>{
   const {cwd,first,head}=await fixture(t);const bare=join(cwd,'.git');

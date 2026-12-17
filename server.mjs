@@ -1,5 +1,6 @@
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
+import {createHmac,randomBytes} from 'node:crypto';
 import {mkdtemp,rm,readdir,stat,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -7,6 +8,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {once} from 'node:events';
 
 const LIMIT=200, DISK=128*1024*1024, SOURCE=256*1024, SHA=/^[a-f0-9]{40}$/;
+const authorKey=randomBytes(32);
 const root=fileURLToPath(new URL('./public/',import.meta.url));
 const err=(status,message)=>Object.assign(new Error(message),{status});
 export function repoKey(input) {
@@ -110,23 +112,25 @@ export function parseDiff(buffer){
 }
 export async function readHistory(cwd,head,{signal,progress}={}){
   if(!SHA.test(head))throw err(400,'Invalid commit SHA.');
-  const lines=(await git(cwd,['log','--first-parent','-z','-n',String(LIMIT+1),'--format=%H%x00%aI%x00%an%x00%P',head],{signal})).toString().split('\0');
+  const lines=(await git(cwd,['log','--first-parent','-z','-n',String(LIMIT+1),'--format=%H%x00%aI%x00%an%x00%ae%x00%P',head],{signal})).toString().split('\0');
   lines.pop();
   const shallow=new Set((await readFile(join(cwd,'shallow'),'utf8').catch(()=> '')).trim().split('\n').filter(Boolean));
   let total=0;
   const commits=[];
-  for(let i=0;i<Math.min(lines.length,4*LIMIT);i+=4){
-    const [sha,date,author,parents]=lines.slice(i,i+4);
+  for(let i=0;i<Math.min(lines.length,5*LIMIT);i+=5){
+    const [sha,date,author,email,parents]=lines.slice(i,i+5);
     if(!SHA.test(sha))throw err(422,'Invalid Git history.');
     if(shallow.has(sha))continue; // Never mislabel a shallow boundary as an initial commit.
     const diff=await git(cwd,['diff-tree','--root','-r','--no-commit-id',
       '--no-renames','--no-ext-diff','--no-textconv','--raw','--numstat','-z',...(parents?[parents.split(' ')[0],sha]:[sha]),'--'],{signal});
     const changes=parseDiff(diff);
     if((total+=changes.length)>25000)throw err(413,'Repository exceeds the total changed-file limit.');
-    commits.push({sha,date,author,changes});
-    if(i%80===0)progress?.('Indexed '+commits.length+' commits…');
+    const identity=email.trim().toLowerCase();
+    const authorId=identity?createHmac('sha256',authorKey).update(identity).digest('hex'):null;
+    commits.push({sha,date,author,authorId,changes});
+    if(i%100===0)progress?.('Indexed '+commits.length+' commits…');
   }
-  return {commits:commits.reverse(),truncated:lines.length>4*LIMIT||shallow.size>0};
+  return {commits:commits.reverse(),truncated:lines.length>5*LIMIT||shallow.size>0};
 }
 export async function readSource(cwd,sha,path,signal){
   if(!SHA.test(sha)||typeof path!=='string'||!path||Buffer.byteLength(path)>4096||path.includes('\0')||
