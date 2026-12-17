@@ -24,9 +24,6 @@
 .structure-scroll{height:var(--map-height);overflow:auto;overscroll-behavior-y:contain;scrollbar-gutter:stable;padding:0 clamp(.65rem,3vw,2.5rem) 1.4rem}
 .structure-list{list-style:none;margin:0 auto;padding:0;max-width:40rem}
 .structure-item{--indent:clamp(.5rem,2.5vw,1.65rem);position:relative;margin-inline-start:calc(var(--depth)*var(--indent));padding:.25rem 0;min-width:0}
-.structure-item:before{content:"";position:absolute;inset-block:-.25rem;inset-inline-start:calc(-1*var(--indent)/2);border-inline-start:1px solid #8db9ce;pointer-events:none}
-.structure-item:after{content:"";position:absolute;inset-inline-start:calc(-1*var(--indent)/2);width:calc(var(--indent)/2);top:50%;border-top:1px solid #8db9ce;pointer-events:none}
-.structure-scroll[data-mode=tree] .structure-item:before,.structure-scroll[data-mode=tree] .structure-item:after{opacity:.48}
 .structure-node{position:relative;display:flex;align-items:center;text-align:left;gap:.55rem;width:100%;min-width:0;padding:.5rem .65rem;color:#1c4660;background:#f5fbffe8;border:1px solid #c5e0ed;border-radius:.7rem;overflow-wrap:anywhere;font-size:.85rem}
 .structure-node[data-kind=folder]{font-weight:700;background:#e1f2fb}
 .structure-node:is(button):hover,.structure-node[aria-current=true]{background:#cceafa}
@@ -39,3 +36,53 @@
 @media(hover:hover){.menu .glass:hover .menu-icon-contributions rect{animation:tile-in .34s ease both;animation-delay:calc(var(--step)*18ms)}}
 @keyframes tile-in{from{opacity:.25;transform:translateY(1.5px)}to{opacity:1;transform:none}}
 @media(max-width:800px){.map-stage{--map-height:clamp(19rem,53svh,32rem)}}
+
+/* The imported repository is monochrome. The cloud landing retains its original colors. */
+.workspace{background:#fff;color:#171717;min-width:0}
+.workspace :focus-visible{outline-color:#222}
+.workspace .top,.workspace .controls,.workspace .info,.workspace .map-stage,.workspace .graph{background:#fff;border-color:#e4e4e4}
+.workspace .brand,.workspace .glass,.workspace .owner p,.workspace .info h3,.workspace .row small,.workspace .quiet{color:#292929}
+.workspace .glass{background:linear-gradient(#fff,#f5f5f5);border-color:#fff;box-shadow:0 0 0 1px #d8d8d8,0 2px 5px #0000000b}
+.workspace .glass:hover:not(:disabled){background:#f1f1f1}
+.workspace .glass:active:not(:disabled),.workspace .map-modes button[aria-pressed=true]{color:#111;background:#e9e9e9;box-shadow:0 0 0 1px #b5b5b5,inset 0 1px 2px #fff}
+.workspace .graph{--graph-background:#fff;--graph-grid:#ededed;--graph-edge:#8e8e8e;--graph-root:#161616;--graph-folder:#414141;--graph-file:#777;--graph-text:#202020;--graph-selected:#111;--graph-control-bg:#fff;--graph-control-border:#d6d6d6}
+.workspace .notice,.workspace .row:is(:hover,[aria-current=true]){background:#f0f0f0;color:#222}
+.workspace :is(.source,.search){color:#202020;background:#fafafa;border-color:#dedede}
+.workspace .controls input,.workspace input[type=checkbox]{accent-color:#222}
+.workspace .identity img,.workspace #play-meta img{filter:grayscale(1);background:#eee}
+.workspace .menu-icon,.workspace .plus,.workspace .minus{color:#262626}
+.workspace .calendar{background:#fff;border:1px solid #dedede;color:#242424}
+.workspace .tile,.workspace .contribution-icon-level-0{background:#f0f0f0;fill:#f0f0f0}
+.workspace .tile[data-level="1"],.workspace .contribution-icon-level-1{background:#d2d2d2;fill:#d2d2d2}
+.workspace .tile[data-level="2"],.workspace .contribution-icon-level-2{background:#a6a6a6;fill:#a6a6a6}
+.workspace .tile[data-level="3"],.workspace .contribution-icon-level-3{background:#686868;fill:#686868}
+.workspace .tile[data-level="4"],.workspace .contribution-icon-level-4{background:#222;fill:#222}
+.workspace .tile[aria-pressed=true]{outline-color:#171717}
+.structure-scroll{--indent:clamp(.65rem,3vw,1.65rem);--gutter:1.45rem}
+.structure-item{margin:0;padding:.18rem 0 .18rem calc(var(--depth)*var(--indent) + var(--gutter));--stem:#aaa}
+.structure-node{width:fit-content;max-width:100%;padding:.38rem .45rem;gap:.42rem;color:#222;background:transparent;border:0;border-radius:.34rem;box-shadow:none}
+.structure-node[data-kind=folder]{color:#171717;background:none}
+.structure-node:is(button):hover,.structure-node[aria-current=true]{background:#eee}
+.structure-node[aria-current=true]{box-shadow:inset 2px 0 #2a2a2a}
+.structure-node:focus-visible{outline-offset:1px}
+.structure-glyph{color:#444}
+.structure-label{min-width:0;overflow-wrap:anywhere}
+.structure-item .structure-rail,.structure-item .structure-branch{position:absolute;inset-block:0;pointer-events:none}
+.structure-item .structure-rail{left:calc(var(--lane)*var(--indent) + .24rem);border-left:1px solid var(--stem)}
+.structure-item .structure-branch{left:calc(var(--depth)*var(--indent) + .24rem);width:calc(var(--gutter) - .24rem)}
+.structure-item .structure-branch::before{content:"";position:absolute;inset:0 0 50% 0;border-left:1px solid var(--stem);border-bottom:1px solid var(--stem);border-bottom-left-radius:.23rem}
+.structure-item[data-next=true] .structure-branch::after{content:"";position:absolute;top:50%;bottom:0;left:0;border-left:1px solid var(--stem)}
+.flow-start{margin:.25rem 0 .55rem max(0px,calc((100% - 40rem)/2));position:relative;display:table;border:1px solid #c9c9c9;border-radius:100vmax;padding:.19rem .68rem;color:#242424;font-size:.72rem;font-weight:700}
+.flow-start:after{content:"";position:absolute;top:100%;left:.24rem;width:.7rem;height:.58rem;border-left:1px solid #aaa}
+.structure-scroll[data-mode=flow] .structure-node[data-kind=folder]{border-bottom:1px solid #d6d6d6;border-radius:0}
+.structure-scroll[data-mode=flow] .structure-branch{background:linear-gradient(45deg,transparent 47%,#777 48% 59%,transparent 60%) right calc(50% - 2.5px)/4px 4px no-repeat,linear-gradient(-45deg,transparent 45%,#777 46% 58%,transparent 59%) right calc(50% + 1.5px)/4px 4px no-repeat}
+.structure-scroll[data-mode=tree]{--gutter:.85rem}
+.structure-scroll[data-mode=tree] .structure-node{width:100%;padding:.24rem .4rem;min-height:1.85rem}
+.structure-scroll[data-mode=tree] .structure-label{font-family:ui-monospace,monospace;font-size:.81rem}
+.structure-scroll[data-mode=tree] .structure-item{padding-block:0;--stem:#d2d2d2}
+.structure-disclosure{width:.68rem;flex:none;font-size:.72rem}
+.workspace .top{grid-row:1}
+.workspace .notice{grid-row:2}
+.workspace .columns{grid-row:3}
+.workspace .controls{grid-row:4}
+@media(min-width:801px){.workspace .map-stage{--map-height:clamp(28rem,calc(100svh - 11rem),65rem)}}

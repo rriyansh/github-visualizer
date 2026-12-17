@@ -2,13 +2,17 @@ import {layoutGraph} from './graph.mjs';
 
 export function listStructure(paths, open = null) {
   const {root}=layoutGraph('',paths);
-  const pending=root.children.slice().reverse().map(node=>({node,depth:0}));
+  function siblings(children,depth,trail) {
+    return children.map((node,i)=>({node,depth,trail,next:i<children.length-1})).reverse();
+  }
+  const pending=siblings(root.children,0,[]);
   const rows=[];
   while(pending.length){
     const item=pending.pop();
     rows.push(item);
     if(!open||open.has(item.node.path)){
-      for(let i=item.node.children.length-1;i>=0;i--)pending.push({node:item.node.children[i],depth:item.depth+1});
+      const trail=item.next?[...item.trail,item.depth]:item.trail;
+      for(const child of siblings(item.node.children,item.depth+1,trail))pending.push(child);
     }
   }
   return rows;
@@ -17,9 +21,11 @@ export function listStructure(paths, open = null) {
 export function createStructure(container,selectFile){
   const doc=container.ownerDocument;let mode='flow',paths=[],key='',selected='',rows=[],drawn=0;
   const list=doc.createElement('ol'), more=doc.createElement('button'), open=new Set();
-  const titles=new Map();
+  const titles=new Map(), start=doc.createElement('p'), hint=doc.createElement('p');
+  start.className='flow-start';start.textContent='Root';
+  hint.className='sr';hint.id='file-tree-help';hint.textContent='Use Up and Down to move between entries, Right to open a folder and Left to close it or move to its parent.';
   list.className='structure-list';more.type='button';more.className='glass structure-more';more.textContent='Show more files';
-  container.append(list,more);
+  container.append(start,hint,list,more);
   const observer=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{
     if(entries.some(entry=>entry.isIntersecting)) appendPage();
   },{root:container,rootMargin:'120px'}):null;
@@ -37,8 +43,14 @@ export function createStructure(container,selectFile){
   };
   function appendPage(){
     const fragment=doc.createDocumentFragment();
-    for(const {node,depth} of rows.slice(drawn,drawn+80)){
+    for(const {node,depth,trail,next} of rows.slice(drawn,drawn+80)){
       const item=doc.createElement('li');item.className='structure-item';item.style.setProperty('--depth',String(Math.min(depth,8)));
+      item.dataset.next=String(next);
+      for(const railDepth of trail.filter(value=>value<Math.min(depth,8))){
+        const rail=doc.createElement('i');rail.className='structure-rail';rail.setAttribute('aria-hidden','true');
+        rail.style.setProperty('--lane',String(railDepth));item.append(rail);
+      }
+      const branch=doc.createElement('i');branch.className='structure-branch';branch.setAttribute('aria-hidden','true');item.append(branch);
       const interactive=mode==='tree'||node.kind==='file';
       const row=doc.createElement(interactive?'button':'div');row.className='structure-node';row.dataset.kind=node.kind;
       if(interactive){
@@ -50,9 +62,13 @@ export function createStructure(container,selectFile){
         };
         if(node.kind==='folder')row.setAttribute('aria-expanded',String(open.has(node.path)));
       }
-      row.title=node.path;prefix(row,node);
-      const label=doc.createElement('span');label.textContent=node.name;row.append(label);
-      if(mode==='tree'&&node.kind==='folder'){const chevron=doc.createElement('span');chevron.className='structure-chevron';chevron.textContent=open.has(node.path)?'▾':'›';row.append(chevron);}
+      row.title=node.path;row.dataset.path=node.path;
+      if(mode==='tree'){
+        const disclosure=doc.createElement('span');disclosure.className='structure-disclosure';disclosure.setAttribute('aria-hidden','true');
+        disclosure.textContent=node.kind==='folder'?(open.has(node.path)?'▾':'▸'):'';row.append(disclosure);
+      }
+      prefix(row,node);
+      const label=doc.createElement('span');label.className='structure-label';label.textContent=node.name;row.append(label);
       item.append(row);fragment.append(item);titles.set(node.path,row);
       if(node.path===selected)row.setAttribute('aria-current','true');
     }
@@ -65,6 +81,30 @@ export function createStructure(container,selectFile){
     do{appendPage();}while(drawn<Math.min(rows.length,until));
   }
   more.onclick=appendPage;
+  list.addEventListener('keydown',event=>{
+    if(mode!=='tree'||event.altKey||event.metaKey||event.ctrlKey)return;
+    const current=event.target.closest('button[data-path]');if(!current)return;
+    const index=rows.findIndex(({node})=>node.path===current.dataset.path);if(index<0)return;
+    const {node}=rows[index];
+    let target;
+    switch(event.key){
+      case 'ArrowDown':
+        if(index+1>=drawn&&drawn<rows.length)appendPage();
+        target=rows[index+1]?.node;break;
+      case 'ArrowUp':target=rows[index-1]?.node;break;
+      case 'ArrowRight':
+        if(node.kind==='folder'&&!open.has(node.path))current.click();
+        else if(node.children.length)target=node.children[0];
+        break;
+      case 'ArrowLeft':
+        if(node.kind==='folder'&&open.has(node.path))current.click();
+        else if(node.parent?.path)target=node.parent;
+        break;
+      case 'Home':target=rows[0]?.node;break;
+      default:return;
+    }
+    event.preventDefault();if(target)titles.get(target.path)?.focus();
+  });
   return {
     render(nextMode,nextPaths,nextSelected){
       const nextKey=JSON.stringify(nextPaths);
@@ -72,7 +112,11 @@ export function createStructure(container,selectFile){
       if(changed){
         const until=nextMode===mode?drawn:80;
         if(nextMode!==mode)container.scrollTop=0;
-        mode=nextMode;paths=nextPaths;key=nextKey;container.dataset.mode=mode;redraw(until);
+        mode=nextMode;paths=nextPaths;key=nextKey;container.dataset.mode=mode;
+        start.hidden=mode!=='flow'||!paths.length;
+        list.setAttribute('aria-label',mode==='tree'?'File tree':'Flowchart paths');
+        if(mode==='tree')list.setAttribute('aria-describedby',hint.id);else list.removeAttribute('aria-describedby');
+        redraw(until);
       }
       if(selected!==nextSelected){
         titles.get(selected)?.removeAttribute('aria-current');selected=nextSelected;titles.get(selected)?.setAttribute('aria-current','true');

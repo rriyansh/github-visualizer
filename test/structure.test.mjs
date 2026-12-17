@@ -10,3 +10,12 @@ test('flowchart keeps descendants under their parents; tree expands only open fo
   ]);
   assert.deepEqual(locate(listStructure(paths,new Set(['src']))),[['docs',0],['src',0],['src/test',1],['src/index.js',1],['README.md',0]]);
 });
+
+test('flow routes sibling rails across nested branches without dangling final branches',()=>{
+  const rows=listStructure(['docs/a.md','src/lib/a.js','src/lib/b.js','README.md']);
+  const route=Object.fromEntries(rows.map(item=>[item.node.path,[item.trail,item.next]]));
+  assert.deepEqual(route['docs/a.md'],[[0],false]);
+  assert.deepEqual(route['src/lib/a.js'],[[0],true]);
+  assert.deepEqual(route['src/lib/b.js'],[[0],false]);
+  assert.deepEqual(route['README.md'],[[],false]);
+});
