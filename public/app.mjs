@@ -23,7 +23,8 @@ const icons={
 const icon=key=>{const node=element('span','','menu-icon');node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';return node;};
 let data, graph, frame=0, selected='', view='menu', back='menu', query='', filtered=false, cap=80;
 let dateChoice='', year, locale='en', started=false, timer, noticeTimer, activeImport=false, refreshing=false, epoch=0;
-const snapshots=new Map();
+const snapshots=new Map(), portraits=new Map();
+let portraitRequested='',portraitTimer;
 const head=()=>data.commits[frame];
 const author=c=>typeof c.author==='string'? c.author : (c.author?.name||c.author?.login||'Unknown author');
 const day=c=>dateFormat.format(new Date(c.date));
@@ -71,7 +72,7 @@ function hydrate(snapshot){
     if(!change.path)return; const rows=history.get(change.path)||[];
     rows.push({commit,change,i});history.set(change.path,rows);
   }));
-  snapshots.clear();
+  snapshots.clear(); portraits.clear(); portraitRequested=''; clearTimeout(portraitTimer);
   return {...snapshot,history};
 }
 function paths(){
@@ -88,7 +89,27 @@ function sync(focus=false){
   graph?.render({repo:data.meta.repo,paths:files,selected});if(focus&&selected)graph?.focus(selected);
   $('timeline').value=String(frame);$('timeline').setAttribute('aria-valuetext','Commit '+(frame+1)+' of '+data.commits.length);
   $('play-meta').hidden=!started;
-  if(started)$('play-meta').textContent=day(head())+' · '+author(head())+' · '+head().sha.slice(0,8);
+  if(started)renderPlayMeta(head());
+}
+function renderPlayMeta(commit,fetchPortrait=true){
+  const key=data.meta.repo+'@'+commit.sha, meta=$('play-meta');
+  const text=element('span',day(commit)+' · '+author(commit)+' · '+commit.sha.slice(0,8));
+  const avatar=safeUrl(portraits.get(key),'avatars.githubusercontent.com');
+  if(avatar){
+    const picture=element('img');picture.alt='';picture.src=avatar;picture.width=22;picture.height=22;
+    picture.onerror=()=>picture.remove();meta.replaceChildren(picture,text);
+  }else meta.replaceChildren(text);
+  if(!fetchPortrait||portraits.has(key)||portraitRequested===key)return;
+  clearTimeout(portraitTimer);portraitRequested=key;
+  portraitTimer=setTimeout(async()=>{
+    const current=data;
+    try{
+      const result=await fetchJson('/api/author?'+new URLSearchParams({repo:current.meta.repo,sha:commit.sha}));
+      if(data!==current||result.sha!==commit.sha)return;
+      portraits.set(key,safeUrl(result.author?.avatarUrl,'avatars.githubusercontent.com'));
+      if(started&&head().sha===commit.sha)renderPlayMeta(commit,false);
+    }catch{/* Unlinked and unavailable commit profiles keep the Git author name. */}
+  },400);
 }
 function stop(){clearInterval(timer);timer=null;$('play').textContent='Play';}
 function move(i,focus=false,redraw=true){
@@ -262,7 +283,7 @@ $('copy-ai').onclick=async()=>{
   }catch{notify('Could not copy AI context.');}finally{$('copy-ai').disabled=false;}
 };
 $('load-form').onsubmit=event=>{event.preventDefault();void submit($('repo').value);};
-$('home').onclick=()=>{stop();graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();};
+$('home').onclick=()=>{stop();clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();};
 $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
@@ -290,5 +311,29 @@ setInterval(async()=>{
     move(atHead||idx<0?data.commits.length-1:idx);notify('Replay updated with new GitHub commits.');
   }catch{/* A failed refresh leaves the current trusted snapshot intact. */}finally{refreshing=false;}
 },90_000);
+let runningVersion,versionCheck=false;
+async function checkAppVersion(){
+  if(document.hidden||versionCheck)return;
+  versionCheck=true;
+  try{
+    const result=await fetchJson('/api/version');
+    if(!shaOk(result.revision))return;
+    if(runningVersion&&runningVersion!==result.revision){
+      const next=new URL(location.href);
+      if(data){
+        next.searchParams.set('repo',data.meta.repo);
+        if(frame!==data.commits.length-1)next.searchParams.set('sha',head().sha);
+        else next.searchParams.delete('sha');
+      }else{next.searchParams.delete('repo');next.searchParams.delete('sha');}
+      history.replaceState(null,'',next);
+      location.reload();
+      return;
+    }
+    runningVersion=result.revision;
+  }catch{/* A restart or network interruption can briefly leave the app offline. */}
+  finally{versionCheck=false;}
+}
+void checkAppVersion();
+setInterval(checkAppVersion,3000);
 const params=new URLSearchParams(location.search);
 if(params.has('repo')){$('repo').value=params.get('repo');void submit($('repo').value,params.get('sha'));}

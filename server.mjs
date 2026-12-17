@@ -201,9 +201,24 @@ export function buildServer({lookup=github,importRepo=importGit}={}){
         res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' https://avatars.githubusercontent.com data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
         res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});return res.end(data);
       }
+      if(req.method==='GET'&&pathname==='/api/version')return json(200,{revision:process.env.VISUALIZER_REVISION||null});
       const now=Date.now();rate=rate.filter(t=>now-t<60000);
       if(rate.length>=120)throw err(429,'Too many local requests. Try again shortly.');rate.push(now);
       if(req.method==='GET'&&pathname==='/api/meta')return json(200,await meta(repoKey(q.get('repo')),ctrl.signal));
+      if(req.method==='GET'&&pathname==='/api/author'){
+        const key=repoKey(q.get('repo')), sha=q.get('sha')||'', entry=cache.get(key);
+        if(!entry?.commits.some(c=>c.sha===sha))throw err(404,'Import this commit first.');
+        if(!entry.profiles)entry.profiles=new Map();
+        if(entry.profiles.has(sha))return json(200,entry.profiles.get(sha));
+        if(entry.profiles.size>=12||Date.now()-(entry.profileCheck||0)<6000)return json(200,{sha,author:null});
+        entry.profileCheck=Date.now();
+        const remote=await lookup('/repos/'+key+'/commits/'+sha,ctrl.signal);
+        const author=remote.sha===sha&&remote.author&&Number.isSafeInteger(remote.author.id)&&remote.author.id>0
+          ? {login:remote.author.login,avatarUrl:'https://avatars.githubusercontent.com/u/'+remote.author.id} : null;
+        const value={sha,author};
+        entry.profiles.set(sha,value);
+        return json(200,value);
+      }
       if(req.method==='GET'&&pathname==='/api/source'){
         const entry=cache.get(repoKey(q.get('repo'))),sha=q.get('sha')||'';
         if(!entry?.commits.some(c=>c.sha===sha))throw err(404,'Import this commit before opening its source.');

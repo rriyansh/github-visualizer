@@ -34,3 +34,15 @@ npm test
 The test suite uses real local Git fixture repositories and exercises bounded import/refresh, exact source, hierarchy layout, UTC contribution counts, guide languages and safe clipboard export formatting.
 
 This is an independent implementation. The cloud photograph was supplied for this design; GitHub's mark identifies links and does not imply endorsement.
+
+### Auto-update the running app
+
+From a fresh Terminal, run:
+
+    git clone https://github.com/rriyansh/github-visualizer.git && cd github-visualizer && npm run watch
+
+If the repository is already cloned, run `npm run watch` from an up-to-date checkout.
+
+Open **http://127.0.0.1:3000/** once. The local watcher fetches only this project's GitHub main branch every 25 seconds. It tests a fast-forward in an isolated directory and restarts the server only for a passing version. Open app tabs reload within a few seconds and reopen the current repository. If the update fails validation, the previous version stays running. Stop the watcher with Ctrl+C.
+
+This mode automatically runs code from this repository's main branch. Use it only while you trust the repository and who can write to main. It does not overwrite your working tree or execute code from repositories you visualize.

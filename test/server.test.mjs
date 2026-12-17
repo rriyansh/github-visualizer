@@ -68,6 +68,7 @@ test('HTTP API: metadata, streaming import, unchanged refresh and security guard
     if(endpoint==='/repos/octo/test')return {private:false,visibility:'public',size:1,full_name:'Octo/Test',default_branch:'main',owner:{login:'Octo',id:1}};
     if(endpoint.endsWith('/commits/main'))return {sha:currentHead};
     if(endpoint==='/users/octo')return {bio:'Bio'};
+    if(endpoint==='/repos/octo/test/commits/'+first)return {sha:first,author:{login:'fixture',id:42}};
     throw Error('Unexpected network route '+endpoint);
   };
   assert.equal((await getMeta('Octo/Test',undefined,lookup)).owner.bio,'Bio');
@@ -88,6 +89,9 @@ test('HTTP API: metadata, streaming import, unchanged refresh and security guard
     assert.equal(events.at(-1).meta.head,head);
   }
   assert.equal(imports,1);
+  assert.equal((await fetch(base+'/api/author?repo=octo/test&sha='+'f'.repeat(40))).status,404);
+  const identity=await (await fetch(base+'/api/author?repo=octo/test&sha='+first)).json();
+  assert.deepEqual(identity,{sha:first,author:{login:'fixture',avatarUrl:'https://avatars.githubusercontent.com/u/42'}});
   assert.equal((await fetch(base+'/api/source?repo=octo/test&sha='+head+'&path=a')).status,404);
   const params=new URLSearchParams({repo:'octo/test',sha:first,path:'file with\ttab.txt'});
   assert.equal((await (await fetch(base+'/api/source?'+params)).json()).content,'one\ntwo\n');
