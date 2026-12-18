@@ -154,3 +154,16 @@ summary.analysis-heading>strong{display:inline-flex;align-items:baseline;gap:.35
 .suite-file-row[data-coverage=medium]{--coverage-accent:#9b711e}
 .suite-file-row[data-coverage=high]{--coverage-accent:#447b51}
 .analytics-output{grid-template-columns:minmax(0,1fr)}
+
+/* Architecture insight marks use outlines and labels, without resizing nodes. */
+:is(.fitted-node,.structure-node)[data-insight]{outline:2px solid var(--insight-color,#555);outline-offset:1px}
+:is(.fitted-node,.structure-node)[data-insight]:focus-visible{outline:2px dashed #222;outline-offset:3px}
+[data-insight=target]{--insight-color:#225d88}
+[data-insight=impacted]{--insight-color:#926822}
+[data-insight=config]{--insight-color:#377761}
+[data-insight=advisory]{--insight-color:#a33c4e}
+[data-insight=outdated]{--insight-color:#9b711e}
+[data-insight=added]{--insight-color:#418356}
+[data-insight=modified]{--insight-color:#a17435}
+#panel .analytics-output select{min-width:0;max-width:100%;text-overflow:ellipsis}
+#panel .analysis-card a.glass{margin:.12rem .2rem .12rem 0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
