@@ -29,7 +29,7 @@ async function boundedResponse(response,cap){
 export function createGitHubClient({fetcher=fetch,token,now=Date.now}={}){
   // Do not inherit generic credentials and never accept a token from the client.
   const credential=typeof token==='string'&&/^[A-Za-z0-9_-]{8,300}$/.test(token)?token:'';
-  const validators=new Map(),flights=new Map(),CAP_BYTES=8*1024*1024;
+  const validators=new Map(),flights=new Map(),pollWindows=new Map(),CAP_BYTES=8*1024*1024;
   let resumeAt=0,quota=null,bytesHeld=0,conditionalHits=0,sharedReads=0,httpRequests=0,pollInterval=null;
   const etag=value=>typeof value==='string'&&/^(?:W\/)?"[\u0021\u0023-\u007e]{1,196}"$/.test(value)?value:'';
   const modified=value=>typeof value==='string'&&/^\w{3}, \d{2} \w{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(value)?value:'';
@@ -69,7 +69,11 @@ export function createGitHubClient({fetcher=fetch,token,now=Date.now}={}){
     if(remaining!==null)quota={remaining,limit:readCount(response.headers,'x-ratelimit-limit'),
       reset:readCount(response.headers,'x-ratelimit-reset'),checkedAt:now()};
     const wait=readCount(response.headers,'x-poll-interval');
-    if(wait&&wait<=86400)pollInterval=wait;
+    if(wait&&wait<=86400){
+      pollInterval=wait;
+      pollWindows.delete(target.href);pollWindows.set(target.href,now()+wait*1000);
+      if(pollWindows.size>80)pollWindows.delete(pollWindows.keys().next().value);
+    }
     let limitedResponse=isRateLimited(response);
     if(!limitedResponse&&response.status===403){
       const info=await boundedResponse(response,8192).catch(()=>null);
@@ -101,6 +105,11 @@ export function createGitHubClient({fetcher=fetch,token,now=Date.now}={}){
     if(signal?.aborted)throw new HttpError(499,'Client disconnected.');
     const pending=flights.get(key);
     if(pending){sharedReads++;return follow(pending,signal);}
+    const next=pollWindows.get(target.href)??0;
+    if(now()<resumeAt)throw limited();
+    if(now()<next)throw new HttpError(429,'GitHub asked this endpoint to wait before it is polled again.',{
+      code:'github_rate_limit',retryAfter:Math.ceil((next-now())/1000)
+    });
     if(flights.size>=8)throw new HttpError(429,'GitHub reads are busy. Try again shortly.',{retryAfter:3});
     const work=upstream(target,key,cap).finally(()=>flights.delete(key));
     flights.set(key,work);
