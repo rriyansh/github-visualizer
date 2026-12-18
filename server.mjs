@@ -1,5 +1,6 @@
 import {parseTreeSizes} from './repo-sizes.mjs';
 import {readRepositoryDiff,readDiffEvidence} from './diff-api.mjs';
+import {readRegressionInputs} from './pro-compare.mjs';
 import {parseRepositoryInput} from './public/repository-input.mjs';
 import {isSensitiveSourcePath,redactSecrets} from './public/secret-redaction.mjs';
 import {HttpError,publicError,httpSecurityHeaders} from './http-security.mjs';
@@ -301,6 +302,10 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
         (req.headers.origin&&req.headers.origin!==applicationOrigin))
         throw err(403,onPublic&&!publicApi?'This public site is a preview. Run GitHub Visualizer locally to import repositories.':'Only same-origin API requests are allowed.');
       if(req.method==='GET'&&pathname==='/api/version')return json(200,{revision:process.env.VISUALIZER_REVISION||null});
+      if(req.method==='GET'&&pathname==='/api/diagnostics'){
+        if(onPublic)throw err(404,'Local diagnostics are not available on the public host.');
+        return json(200,lookup.diagnostics?.()??{quota:null,resumeAt:null});
+      }
       const now=Date.now();rate=rate.filter(t=>now-t<60000);
       if(rate.length>=120)throw err(429,'Too many local requests. Try again shortly.');rate.push(now);
       if(req.method==='POST'&&pathname==='/api/package-risk'){
@@ -357,6 +362,23 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
           entry.sizes.set(sha,result);
           return json(200,result);
         }finally{reads--;if(!--entry.readers&&entry.expired)void remove(entry.cwd);}
+      }
+      if(req.method==='POST'&&pathname==='/api/regression'){
+        if(req.headers.origin!==applicationOrigin)throw err(403,'Open the Visualizer to compare revisions.');
+        if(diffReads>=2)throw err(429,'Comparison lookups are busy. Try again shortly.');
+        const payload=await body(req), repo=repoKey(payload?.repo);
+        if(!cache.has(repo))throw err(404,'Import this public repository before comparing revisions.');
+        const signal=AbortSignal.any([ctrl.signal,AbortSignal.timeout(17500)]);
+        const options={lookup:comparisonLookup,signal};
+        diffReads++;
+        try{
+          let comparison=await readRepositoryDiff(repo,payload,options);
+          if(comparison.pullRequest&&comparison.publicHead){
+            const resolved=await readRepositoryDiff(repo,{base:comparison.base,head:comparison.head},options);
+            comparison={...comparison,mergeBase:resolved.mergeBase};
+          }
+          return json(200,await readRegressionInputs(repo,comparison,options));
+        }finally{diffReads--;}
       }
       if(req.method==='POST'&&pathname==='/api/diff'){
         if(req.headers.origin!==applicationOrigin)throw err(403,'Open the Visualizer to compare revisions.');
