@@ -3,7 +3,7 @@ import {moduleOf} from './bus-factor.mjs';
 const modes=new Set(['diagram','flow','tree']);
 const sha=/^[0-9a-f]{40}$/i;
 const token=/^[a-zA-Z][a-zA-Z0-9-]{0,32}$/;
-const allowedFilters=new Set(['query','hide','churn','year','locale','signals','method','deps','simulate','sort','scope','cycle','baseline']);
+const allowedFilters=new Set(['query','hide','churn','year','locale','signals','method','deps','simulate','sort','scope','cycle','baseline','license','exportView','exportFormat','dfBase','dfHead','dfPr']);
 const safe=(value,max)=>typeof value==='string'&&value.length<=max&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value);
 export const validRepoPath=path=>safe(path,700)&&path.length>0&&path.split('/').every(p=>p&&p!=='.'&&p!=='..')&&!path.includes('\\');
 
