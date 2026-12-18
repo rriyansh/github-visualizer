@@ -140,3 +140,20 @@ never treats incomplete evidence as a new cycle. The local draft checker
 compares immediately on typing (with a short debounce). On browsers with a
 compatible file picker, a user-selected local copy is checked every 1.5 seconds
 while its panel stays open. Neither mode saves or executes imported code.
+
+## Pro workspace
+
+After importing a public repository, open **Information → Pro workspace** or use **Cmd/Ctrl+K** to jump directly to a panel.
+
+- **AST & call graph:** inspects source bindings for supported JavaScript files, including local ESM imports, with callers, callees, syntax nodes, unread parameters, and nesting. It does not infer dynamic dispatch, TS/JSX, or package-internal runtime calls.
+- **Architecture regressions:** compare a public PR or two commits, branches, or tags. **Follow moving revisions** checks again while the panel is open. New cycles and module-boundary findings show their coverage, alongside measured complexity changes and tracked file growth. Blob sizes are not installed, compressed, or production bundle sizes. The server samples and verifies Git source objects; it never runs repository code.
+- **Dependency risk matrix:** filters direct and transitive npm lock entries, public registry major-version lag, known advisories, and license evidence. Exact Python requirements are shown as pins, not as a resolved transitive graph. Only the explicit registry action sends limited public package names and versions to OSV and the npm registry. License findings are not legal advice.
+- **Workspace annotations and reports:** pin a note at a file or folder, or use **Annotate file** from a source view. Each JSON snapshot belongs to one repository and full commit SHA; imports preview replacement of current local notes. Markdown and HTML reports open offline. There is no collaborative server or telemetry.
+- **Architecture rules:** define from/to folder prefixes in JSON to forbid direct imports across module boundaries. The graph marks observed violations and reports incomplete sampling.
+- **Local diagnostics:** shows source-cache hits, worker timing, browser memory where available, and the most recent GitHub quota headers the local server observed. It does not contact third parties to fill missing metrics.
+
+Large diagrams are prepared in a dedicated browser worker and mount a moving window of visible branches. Analysis uses a separate worker. Interface performance depends on hardware, layout, and file contents; there is no general 60 FPS guarantee.
+
+Source previews and copies redact recognized credentials and skip known credential files. Patterns cannot detect every secret format; rotate exposed secrets and remove them from repository history. The release uses local fonts, same-origin content policy, entry-point integrity hashes, and a pinned offline copy of Acorn. Repository code is parsed as data, not evaluated.
+
+Run **npm run lint**, **npm run build**, and **npm test**. The app uses native modules rather than a bundler. The build check validates pinned assets and offline resources. After editing a linked application script or stylesheet, regenerate its SHA-384 integrity value in **public/index.html** and verify the service worker shell.
