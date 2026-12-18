@@ -520,10 +520,13 @@ function render(focus=true){
     if(view==='diff')diffPreset=undefined;
   }
   if(view==='proProblems'){
-    const active=()=>epoch===revision,current=paths(),sha=head().sha;
+    const active=()=>epoch===revision;
     renderProblems(page,{element,button,dropdown,active,current:getProblemReport,
-      subscribe:fn=>{problemSubscriber=fn;},read:path=>exact(path,sha),
-      scan:update=>scanProblemSnapshot(current,current,active,update,sha),
+      subscribe:fn=>{problemSubscriber=fn;},read:path=>exact(path,head().sha),
+      scan:update=>{
+        const current=paths(),sha=head().sha,pinned=()=>active()&&head().sha===sha;
+        return scanProblemSnapshot(current,current,pinned,update,sha);
+      },
       open:issue=>selectFile(issue.path,issue)
     });
   }
@@ -1035,7 +1038,7 @@ $('panel').addEventListener('keydown',event=>{
     event.target.closest('input,textarea,select,[contenteditable]'))return;
   event.preventDefault();show(view==='source'?back:'menu');
 });
-$('home').onclick=()=>{clearTimeout(liveTimer);liveRequest?.abort();liveRate=null;liveChecked=null;stop();cycleRevision++;snapshots.clear();recent.clear();coverageReports.clear();riskReports.clear();assetSizes.clear();offlineMode=false;clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();void refreshSavedList();};
+$('home').onclick=()=>{clearTimeout(liveTimer);liveRequest?.abort();liveRate=null;liveChecked=null;reimportNeeded=false;stop();cycleRevision++;snapshots.clear();recent.clear();coverageReports.clear();riskReports.clear();assetSizes.clear();offlineMode=false;clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();void refreshSavedList();};
 $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
@@ -1049,10 +1052,10 @@ $('play').onclick=()=>{
   },220);
 };
 const liveSchedule=createLiveSchedule({baseMs:90000}),liveBadge=element('div','','pro-live-strip');
-const liveText=element('span'),syncButton=button('Sync now',()=>scheduleLive('resume'));
-liveText.setAttribute('role','status');liveBadge.hidden=true;liveBadge.append(liveText,syncButton);
+const liveText=element('span'),syncButton=button('Sync now',()=>scheduleLive('resume')),reloadReplay=button('Re-import replay',()=>void reimportLive());
+liveText.setAttribute('role','status');liveBadge.hidden=true;reloadReplay.hidden=true;liveBadge.append(liveText,syncButton,reloadReplay);
 $('workspace').querySelector('.top').append(liveBadge);
-let liveTimer,liveRequest,liveState='Offline',liveTone='stale',liveRate=null,liveChecked=null;
+let liveTimer,liveRequest,liveState='Offline',liveTone='stale',liveRate=null,liveChecked=null,reimportNeeded=false;
 function setLiveBadge(state,tone='stale',{rate,sha}={}){
   liveState=state;liveTone=tone;if(rate)liveRate=rate;
   if(sha&&data)liveChecked=sha;
@@ -1067,6 +1070,8 @@ function paintLiveBadge(){
   const reset=seconds===null?'':seconds?' · resets in '+Math.ceil(seconds/60)+' min':' · reset window reached';
   liveBadge.dataset.state=liveTone;
   syncButton.disabled=offlineMode||!navigator.onLine||!!liveRequest;
+  reloadReplay.hidden=!reimportNeeded;
+  reloadReplay.disabled=!navigator.onLine||!!liveRequest||activeImport;
   liveText.textContent=liveState+' · '+short+' · '+(quota?.remaining??'—')+' GitHub requests remaining'+reset+
     ' · '+(total?Math.round(cache.hits*100/total)+'%':'—')+' source cache'+(data.seedLimited?' · file inventory capped':'');
 }
@@ -1075,6 +1080,23 @@ function scheduleLive(outcome='idle',delay=0){
   if(!data||offlineMode)return;
   const next=liveSchedule.next(outcome,{online:navigator.onLine,hidden:document.hidden,retryAfterMs:delay});
   if(next!==null)liveTimer=setTimeout(syncLatest,next);
+}
+async function reimportLive(){
+  if(!data||activeImport||liveRequest||!navigator.onLine)return;
+  clearTimeout(liveTimer);
+  const prior=data,old=head().sha,pinned=old!==data.meta.head;
+  activeImport=true;setLiveBadge('Re-importing verified history');
+  try{
+    const current=await ingest('/api/refresh',prior.meta.repo,()=>{});
+    if(data!==prior)return;
+    data=hydrate(current);
+    const at=pinned?data.commits.findIndex(commit=>commit.sha===old):-1;
+    frame=at<0?data.commits.length-1:at;$('timeline').max=String(data.commits.length-1);
+    offlineMode=false;reimportNeeded=false;sync();render(false);
+    setLiveBadge('Up to date','live',{sha:data.meta.head});
+    void rememberLiveReplay(data);
+  }catch{if(data===prior)setLiveBadge('Re-import unavailable · keeping replay');}
+  finally{activeImport=false;paintLiveBadge();scheduleLive('initial');}
 }
 async function syncLatest(){
   if(!data||offlineMode||!navigator.onLine||document.hidden||timer||liveRequest){
@@ -1094,11 +1116,12 @@ async function syncLatest(){
       setLiveBadge(response.status===429?'Quota cooldown · cached view':'Sync unavailable · cached view');return;
     }
     if(result?.type==='retained'){
-      outcome='error';setLiveBadge(result.reason==='busy'?'Sync busy · cached view':
+      outcome='error';reimportNeeded=['not_imported','not_fast_forward','base_not_cached','window_exceeded'].includes(result.reason);
+      setLiveBadge(result.reason==='busy'?'Sync busy · cached view':
         result.reason==='window_exceeded'?'Replay window full · re-import to continue':
         result.reason==='not_fast_forward'?'Branch history changed · re-import to continue':'Cached replay · re-import if sync stays unavailable','stale',{rate:result.rate});return;
     }
-    if(result?.type==='unchanged'&&result.base===base&&result.head===base){setLiveBadge('Up to date','live',{rate:result.rate,sha:base});
+    if(result?.type==='unchanged'&&result.base===base&&result.head===base){reimportNeeded=false;setLiveBadge('Up to date','live',{rate:result.rate,sha:base});
       delay=Math.max(0,Number(result.rate?.pollInterval||0)*1000);return;}
     const merged=mergeLiveDelta(current,result,{frameSha:head().sha});
     if(merged.status!=='updated'){outcome='error';setLiveBadge('Unverified update · keeping replay','stale',{rate:result?.rate});return;}
@@ -1123,7 +1146,7 @@ async function syncLatest(){
       }else if(view==='replay'&&replayDraw)replayDraw(frame);
       scanLatestProblems(beforeKey,changes,[...removed]);
     }else $('timeline').value=String(frame);
-    outcome='success';delay=Math.max(0,Number(result.rate?.pollInterval||0)*1000);
+    outcome='success';reimportNeeded=false;delay=Math.max(0,Number(result.rate?.pollInterval||0)*1000);
     setLiveBadge(merged.added+' new commit'+(merged.added===1?'':'s')+' · live','live',{rate:result.rate,sha:data.meta.head});
     void rememberLiveReplay(data);
   }catch{
