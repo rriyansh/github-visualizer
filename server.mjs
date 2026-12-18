@@ -1,3 +1,4 @@
+import {queryPackageRisk} from './advisory-service.mjs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {createHmac,randomBytes} from 'node:crypto';
@@ -227,15 +228,15 @@ async function importGit(meta,cwd,signal,progress){
 }
 const types=new Map([['html','text/html'],['js','text/javascript'],['mjs','text/javascript'],['css','text/css'],['svg','image/svg+xml']]);
 const deniedFiles=new Set();
-async function body(req){
+async function body(req,limit=4096){
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw err(415,'Send an application/json request.');
   let data='';
-  for await(const chunk of req){data+=chunk.toString();if(data.length>4096)throw err(413,'Request body too large.');}
+  for await(const chunk of req){data+=chunk.toString();if(data.length>limit)throw err(413,'Request body too large.');}
   try{return JSON.parse(data);}catch{throw err(400,'Invalid JSON.');}
 }
-export function buildServer({lookup=github,importRepo=importGit}={}){
+export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=queryPackageRisk}={}){
   const cache=new Map(),metadata=new Map(),active=new Set(),pending=new Set();
-  let busy=false,reads=0,branchReads=0,rate=[];
+  let busy=false,reads=0,branchReads=0,advisoryReads=0,rate=[];
   function remove(path){
     const job=rm(path,{force:true,recursive:true}).catch(()=>{});
     pending.add(job);job.finally(()=>pending.delete(job));return job;
@@ -279,6 +280,16 @@ export function buildServer({lookup=github,importRepo=importGit}={}){
       if(req.method==='GET'&&pathname==='/api/version')return json(200,{revision:process.env.VISUALIZER_REVISION||null});
       const now=Date.now();rate=rate.filter(t=>now-t<60000);
       if(rate.length>=120)throw err(429,'Too many local requests. Try again shortly.');rate.push(now);
+      if(req.method==='POST'&&pathname==='/api/package-risk'){
+        if(req.headers.origin!=='http://'+host)throw err(403,'Use the Visualizer page to query advisories.');
+        if(advisoryReads>=2)throw err(429,'Advisory lookups are busy; retry shortly.');
+        advisoryReads++;
+        try{
+          const payload=await body(req,24*1024);
+          if(payload?.consent!==true)throw err(400,'Confirm before sending public package versions.');
+          return json(200,await advisoryLookup(payload.packages,{signal:ctrl.signal,latest:payload.latest===true}));
+        }finally{advisoryReads--;}
+      }
       if(req.method==='GET'&&pathname==='/api/meta')return json(200,await meta(repoKey(q.get('repo')),ctrl.signal));
       if(req.method==='GET'&&pathname==='/api/branches'){
         const key=repoKey(q.get('repo')),entry=cache.get(key);
