@@ -7,7 +7,7 @@ const hostedTokens = [
   /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g,
   /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/g,
 ];
-const assignedSecret = /(^|[^\w-])(["']?[\w-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|connection[_-]?string)[\w-]*["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,;#}\]]+)/gim;
+const assignedSecret = /(^|[^\w-])(["']?[\w-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|connection[_-]?string)[\w-]*["']?[ \t]*[:=][ \t]*)(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\s,;#{}\[\]]+)/gim;
 
 /** @param {string} path */
 export function isSensitiveSourcePath(path) {
