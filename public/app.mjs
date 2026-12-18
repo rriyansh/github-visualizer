@@ -181,7 +181,7 @@ function renderPlayMeta(commit,fetchPortrait=true){
     const picture=element('img');picture.alt='';picture.src=avatar;picture.width=22;picture.height=22;
     picture.onerror=()=>picture.remove();meta.replaceChildren(picture,text);
   }else meta.replaceChildren(text);
-  if(!fetchPortrait||portraits.has(key)||portraitRequested===key)return;
+  if(!fetchPortrait||offlineMode||!navigator.onLine||portraits.has(key)||portraitRequested===key)return;
   clearTimeout(portraitTimer);portraitRequested=key;
   portraitTimer=setTimeout(async()=>{
     const current=data;
@@ -979,7 +979,7 @@ async function checkRefreshedCycles(previousSha,current){
 }
 let runningVersion,versionCheck=false;
 async function checkAppVersion(){
-  if(document.hidden||versionCheck)return;
+  if(document.hidden||versionCheck||!navigator.onLine)return;
   versionCheck=true;
   try{
     const result=await fetchJson('/api/version');
@@ -1003,7 +1003,11 @@ void checkAppVersion();
 setInterval(checkAppVersion,3000);
 $('diagram-zoom').onchange=event=>{zoom=Number(event.target.value);sync(true);};
 window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;});
-if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).catch(()=>{});
+function registerOfflineShell(){
+  if(navigator.onLine&&'serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).catch(()=>{});
+}
+registerOfflineShell();
+window.addEventListener('online',()=>{registerOfflineShell();void checkAppVersion();});
 const palette=createCommandPalette({
   isEnabled:()=>!!data,
   onError:()=>notify('That destination could not be opened.'),
