@@ -1,6 +1,7 @@
+import {HttpError} from './http-security.mjs';
 // Public metadata only. Never forward repository URLs, paths, content or credentials.
 const MAX_PACKAGES=60, MAX_LATEST=16, MAX_BODY=1024*1024;
-const err=(status,message)=>Object.assign(new Error(message),{status});
+const err=(status,message)=>new HttpError(status,message);
 const npm=/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const pypi=/^[a-z0-9][a-z0-9._-]*$/;
 const version=/^v?\d[a-z0-9.+!_-]{0,63}$/i;
