@@ -1,6 +1,10 @@
 import {platformLabels,platformIcons,renderPlatform} from './platform-panels.mjs';
 import {proLabels,proIcons,renderPro,annotationMarks} from './pro-panels.mjs';
 import {analyzeInWorker} from './pro-worker-client.mjs';
+import {mergeLiveDelta,createLiveSchedule,parseRetryAfter} from './pro-live-sync.mjs';
+import {readLiveReplay,rememberLiveReplay} from './pro-replay-cache.mjs';
+import {inspectProblems,renderProblems} from './pro-problems-panel.mjs';
+import {supportsProblemSource} from './pro-problems.mjs';
 import {parseViewState,shareViewQuery} from './platform-models.mjs';
 import {saveOfflineReplay,loadOfflineReplay,listOfflineReplays,readOfflineFile,removeOfflineReplay} from './offline-store.mjs';
 import {createCommandPalette} from './command-palette.mjs';
@@ -35,9 +39,10 @@ const dateFormat=new Intl.DateTimeFormat('en',{dateStyle:'medium',timeZone:'UTC'
 const shaOk=s=>typeof s==='string'&&/^[a-f\d]{40}$/i.test(s);
 const mark='<svg class="mark" aria-hidden="true" viewBox="0 0 16 16"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.22.49-2.69-1.07-2.69-1.07-.36-.92-.88-1.17-.88-1.17-.72-.49.06-.48.06-.48.8.06 1.22.82 1.22.82.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.67 7.67 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.31c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg>';
 $('info-logo').innerHTML=mark;
-const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels,...advancedLabels,...platformLabels,...proLabels};
+const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels,...advancedLabels,...platformLabels,...proLabels,proProblems:'Problems'};
 const icons={
   ...workflowIcons,...advancedIcons,...platformIcons,...proIcons,
+  proProblems:'<path d="M12 3 2 20h20zM12 9v4m0 3v1"/>',
   files:'<path pathLength="1" class="file-outline" d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path pathLength="1" class="file-fold" d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path pathLength="1" class="file-back" d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/>',
   contributions:[0,1,2,1,3,4,0,2,4,1,3,2].map((level,i)=>'<rect width="4" height="4" rx=".8" x="'+(1+i%4*5.8)+'" y="'+(4+Math.floor(i/4)*6)+'" class="contribution-icon-level-'+level+'"/>').join(''),
   churn:'<path d="M3 4v16h18M7 14v3m4-8v8m4-5v5m4-10v10" stroke-linecap="round"/>',
@@ -64,7 +69,7 @@ const EMPTY_MARKS=new Map(), replayMarks=new WeakMap();
 let advancedMarks=EMPTY_MARKS, replayDraw, cycleText='', cycleRevision=0;
 let tourStep, churnWindow='0', churnLimit=25;
 const churnCache=new WeakMap();
-let dateChoice='', year, locale='en', started=false, timer, noticeTimer, activeImport=false, refreshing=false, epoch=0;
+let dateChoice='', year, locale='en', started=false, timer, noticeTimer, activeImport=false, epoch=0;
 const snapshots=createRequestCache({maxEntries:60,ttlMs:180000}), recent=createRequestCache({maxEntries:20,ttlMs:25000}), portraits=new Map();
 let upstreamResumeAt=0, importRetryTimer, returnControl='';
 let portraitRequested='',portraitTimer;
@@ -141,15 +146,64 @@ function hydrate(snapshot){
   return {...snapshot,history};
 }
 function paths(at=frame){
-  const output=[];
+  const pathsAtFrame=new Set(data.seedPaths??[]);
   for(const [path,items] of data.history){
     let lo=0,hi=items.length;
     while(lo<hi){const m=(lo+hi)>>>1;if(items[m].i<=at)lo=m+1;else hi=m;}
-    if(lo&&items[lo-1].change.status!=='D')output.push(path);
+    if(lo){
+      if(items[lo-1].change.status==='D')pathsAtFrame.delete(path);else pathsAtFrame.add(path);
+    }
   }
-  return output.sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
+  return [...pathsAtFrame].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
 }
 let noteMarks=new Map(),noteScope='',annotationTarget='';
+const problemReports=new Map();
+let problemSubscriber,codeLocation=null;
+const problemKey=()=>data?data.meta.repo.toLowerCase()+'@'+head().sha:'';
+function getProblemReport(key=problemKey()){return problemReports.get(key);}
+function updateProblemReport(key,next,touched=undefined,previous=undefined,removed=[]){
+  const old=previous??getProblemReport(key),usable=new Set([...(next.checked??[]),...removed]);
+  const flagged=new Set(next.problems.map(p=>p.path));
+  const replaced=new Set([...usable,...flagged]);
+  const map=new Map();
+  if(touched&&old)for(const issue of old.problems){
+    if(!replaced.has(issue.path))map.set(issue.id,issue);
+  }
+  for(const issue of next.problems)map.set(issue.id,issue);
+  const checked=new Set(touched?old?.checked??[]:[]);
+  for(const file of touched??[])checked.delete(file);
+  for(const file of next.checked??[])checked.add(file);
+  const previousKeys=new Set(old?.problems.map(issue=>issue.id)??[]);
+  let added=0,resolved=0;
+  if(old&&touched){
+    for(const issue of next.problems)if(!previousKeys.has(issue.id))added++;
+    for(const issue of old.problems)if(usable.has(issue.path)&&!map.has(issue.id))resolved++;
+  }
+  const edges=[...(touched?old?.edges??[]:[]).filter(edge=>!replaced.has(edge.from)&&!removed.includes(edge.to)),...(next.edges??[])];
+  const result={problems:[...map.values()].slice(0,600),checked:[...checked],scanned:checked.size,
+    eligible:next.eligible??checked.size,added,resolved,edges:edges.slice(0,4000),
+    partial:next.truncated===true||map.size>600||checked.size<(next.eligible??checked.size)};
+  problemReports.delete(key);problemReports.set(key,result);
+  while(problemReports.size>8)problemReports.delete(problemReports.keys().next().value);
+  if(key===problemKey()){displayMarks();problemSubscriber?.(result);}
+  return result;
+}
+async function scanProblemSnapshot(sourcePaths,readPaths,active,update,sha,base,touched,removed){
+  const key=data.meta.repo.toLowerCase()+'@'+sha, chosen=new Set(readPaths);
+  const sampled=await analyzeSources(sourcePaths,p=>supportsProblemSource(p)&&chosen.has(p),active,update,sha);
+  if(!active())throw Error('The selected revision changed.');
+  const result=await inspectProblems(sourcePaths,sampled.sources);
+  if(!active())throw Error('The selected revision changed.');
+  return updateProblemReport(key,{...result,eligible:sourcePaths.filter(supportsProblemSource).length},touched,base,removed);
+}
+function scanLatestProblems(previousKey,changed,removed){
+  const current=data,sha=head().sha,before=getProblemReport(previousKey);
+  const changes=new Set(changed);
+  for(const edge of before?.edges??[])if(changed.has(edge.to))changes.add(edge.from);
+  const targets=[...changes].filter(supportsProblemSource).slice(0,60);
+  const active=()=>data===current&&head().sha===sha;
+  void scanProblemSnapshot(paths(),targets,active,()=>{},sha,before,new Set(changes),removed).catch(()=>{});
+}
 function displayMarks(){
   const scope=data?data.meta.repo+'@'+head().sha:'';
   if(noteScope!==scope){noteScope=scope;noteMarks=scope?collectMarks(annotationMarks(data.meta.repo,head().sha)):new Map();}
@@ -159,7 +213,15 @@ function displayMarks(){
     if(!replayMarks.has(commit))replayMarks.set(commit,commitMarks(commit));
     marks=replayMarks.get(commit);
   }
-  if(noteMarks.size)marks=new Map([...noteMarks,...marks]);
+  const report=getProblemReport();
+  if(report){
+    const problemPaths=new Set(report.problems.map(issue=>issue.path));
+    const signal=collectMarks([
+      ...report.checked.filter(path=>!problemPaths.has(path)).map(path=>({path,kind:'problem-healthy'})),
+      ...report.problems.map(issue=>({path:issue.path,kind:'problem-'+issue.severity}))
+    ]);
+    marks=new Map([...noteMarks,...marks,...signal]);
+  }else if(noteMarks.size)marks=new Map([...noteMarks,...marks]);
   graph?.setInsights(marks);structure.setInsights(marks);
 }
 function sync(focus=false){
@@ -241,6 +303,7 @@ async function openSaved(repo,restored){
     const record=await loadOfflineReplay(repo);
     if(!record){showImportFailure('No saved replay for this repository. Connect to import it.');return;}
     offlineMode=true;setup(record.snapshot,restored?.sha);
+    setLiveBadge('Offline · saved replay','stale',{sha:record.snapshot.meta.head});
     configureView(restored);
     notify('Opened saved replay · '+record.fileCount+' source files available offline.');
   }catch{showImportFailure('Offline storage is unavailable.');}
@@ -260,7 +323,8 @@ async function saveCurrentOffline(update=()=>{}){
   const saved=await saveOfflineReplay(pinned,{files:docs});void refreshSavedList();return saved.fileCount;
 }
 
-function selectFile(path){
+function selectFile(path,location=null){
+  codeLocation=location?.path===path?location:null;
   if(view==='diff'&&!paths().includes(path)){notify('This path is not present at the selected imported commit.');return;}
   stop();if(view!=='source')back=view;selected=path;view='source';overlayPaths=[];sync(true);render();
 }
@@ -313,15 +377,30 @@ async function submit(raw,pinned,restored){
   if(activeImport)return;
   const input=parseRepositoryInput(raw);
   if(!input){showImportFailure('Enter owner/repository or an HTTPS URL on github.com.',true);$('repo').focus();return;}
-  if(!navigator.onLine){await openSaved(input.key,restored);return;}
+  if(!navigator.onLine){
+    const cached=await readLiveReplay(input.key);
+    if(cached&&(!pinned||cached.commits.some(commit=>commit.sha===pinned))){
+      offlineMode=true;setup(cached,pinned);configureView(restored);
+      setLiveBadge('Offline · cached replay','stale',{sha:cached.meta.head});return;
+    }
+    await openSaved(input.key,restored);return;
+  }
   if(Date.now()<upstreamResumeAt){restoreImportControl();return;}
-  activeImport=true;$('visualize').disabled=true;$('visualize').setAttribute('aria-busy','true');
+  activeImport=true;$('visualize').disabled=true;
+  const cache=await readLiveReplay(input.key);
+  if(cache&&(!pinned||cache.commits.some(commit=>commit.sha===pinned))){
+    offlineMode=false;setup(cache,pinned);configureView(restored);
+    setLiveBadge('Cached replay · verifying head','stale',{sha:cache.meta.head});
+    activeImport=false;restoreImportControl();scheduleLive('resume');return;
+  }
+  $('visualize').disabled=true;$('visualize').setAttribute('aria-busy','true');
   $('repo').hidden=true;$('progress').hidden=false;$('import-error').hidden=true;
   $('repo').removeAttribute('aria-invalid');$('repo').setAttribute('aria-describedby','repo-hint');
   const progress=text=>$('progress').replaceChildren(element('span',text));
   progress('Checking repository…');
   let failed=false;
-  try{const snapshot=await ingest('/api/import',input.key,progress);offlineMode=false;setup(snapshot,pinned);configureView(restored);}
+  try{const snapshot=await ingest('/api/import',input.key,progress);offlineMode=false;setup(snapshot,pinned);configureView(restored);
+    void rememberLiveReplay(snapshot);setLiveBadge('Live','live',{sha:snapshot.meta.head});scheduleLive('initial');}
   catch(error){
     if(error.network){
       const stored=await loadOfflineReplay(input.key).catch(()=>null);
@@ -355,7 +434,7 @@ function exact(path,sha=head().sha){
   });
 }
 function render(focus=true){
-  const root=$('panel');root.replaceChildren();const revision=++epoch;
+  const root=$('panel');root.replaceChildren();const revision=++epoch;problemSubscriber=null;
   advancedMarks=EMPTY_MARKS;replayDraw=undefined;
   if(view==='diff'&&overlayPaths.length){overlayPaths=[];overlayLinks=NO_DIFF_LINKS;sync();}else displayMarks();
   if(mapMode==='tree'){
@@ -375,15 +454,16 @@ function render(focus=true){
   }
   if(view==='menu'){
     const nav=element('nav','','menu');nav.setAttribute('aria-label','Repository information');
-    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour',...Object.keys(workflowLabels),...Object.keys(advancedLabels),...Object.keys(platformLabels),...Object.keys(proLabels)]){
+    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour',...Object.keys(workflowLabels),...Object.keys(advancedLabels),...Object.keys(platformLabels),...Object.keys(proLabels),'proProblems']){
       if(name==='drift')nav.append(element('h4','Workflow analytics','suite-menu-label'));
       if(name==='impact')nav.append(element('h4','Architecture & risk','suite-menu-label'));
       if(name==='exports')nav.append(element('h4','Developer workspace','suite-menu-label'));
       if(name==='proAst')nav.append(element('h4','Pro workspace','suite-menu-label'));
+      if(name==='proProblems')nav.append(element('h4','Live code health','suite-menu-label'));
       const action=button('',()=>{
         if(name==='files')cap=80;
         if(name==='tour'){stop();tourStep=undefined;}
-        if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name)||Object.hasOwn(advancedLabels,name)||Object.hasOwn(platformLabels,name)||Object.hasOwn(proLabels,name))stop();
+        if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name)||Object.hasOwn(advancedLabels,name)||Object.hasOwn(platformLabels,name)||Object.hasOwn(proLabels,name)||name==='proProblems')stop();
         show(name);
       });
       action.dataset.action=name;
@@ -438,6 +518,14 @@ function render(focus=true){
       canInstall:!!installPrompt
     });
     if(view==='diff')diffPreset=undefined;
+  }
+  if(view==='proProblems'){
+    const active=()=>epoch===revision,current=paths(),sha=head().sha;
+    renderProblems(page,{element,button,dropdown,active,current:getProblemReport,
+      subscribe:fn=>{problemSubscriber=fn;},read:path=>exact(path,sha),
+      scan:update=>scanProblemSnapshot(current,current,active,update,sha),
+      open:issue=>selectFile(issue.path,issue)
+    });
   }
   if(Object.hasOwn(proLabels,view)){
     const active=()=>epoch===revision,current=paths(), commit=head(), repo=data.meta.repo;
@@ -549,8 +637,34 @@ function sourcePanel(page,revision,showHistory=true){
   const content=element('div','Loading exact source…','quiet');content.setAttribute('role','status');page.append(content);
   exact(path,sha).then(file=>{if(epoch===revision&&content.isConnected){const pre=element('pre','','source');
     const code=element('code'),fragment=document.createDocumentFragment();
+    const diagnostics=getProblemReport()?.problems.filter(item=>item.path===path)??[];
+    const issue=codeLocation?.path===path?codeLocation:diagnostics.find(item=>item.line);
+    const offset=(line,column)=>{
+      let lineNo=1,start=0;const breaks=/\r\n|[\r\n\u2028\u2029]/gu;
+      while(lineNo<line){const match=breaks.exec(file.content);if(!match)return file.content.length;start=breaks.lastIndex;lineNo++;}
+      return Math.min(file.content.length,start+Math.max(0,column-1));
+    };
+    const from=issue?.line?offset(issue.line,issue.column):-1,to=issue?.line?Math.max(from+1,offset(issue.endLine??issue.line,issue.endColumn??issue.column+1)):-1;
+    let cursor=0, firstMark;
+    function addPart(text,kind,highlight=false){
+      if(!text)return;
+      const token=kind==='plain'?document.createTextNode(text):element('span',text,'syntax-'+kind);
+      if(!highlight){fragment.append(token);return;}
+      const marked=element('mark','','pro-source-mark');marked.title=issue.message;marked.append(token);fragment.append(marked);firstMark??=marked;
+    }
     for(const [text,kind] of tokenizeSyntax(file.content||'(Empty file)',path)){
-      fragment.append(kind==='plain'?document.createTextNode(text):element('span',text,'syntax-'+kind));
+      const a=Math.max(0,Math.min(text.length,from-cursor)),b=Math.max(0,Math.min(text.length,to-cursor));
+      if(from>=0&&b>a){addPart(text.slice(0,a),kind);addPart(text.slice(a,b),kind,true);addPart(text.slice(b),kind);}
+      else addPart(text,kind);
+      cursor+=text.length;
+    }
+    if(issue)page.append(element('aside',(issue.line?'Line '+issue.line+', column '+issue.column+': ':'')+issue.message,'pro-issue-callout'));
+    if(firstMark&&codeLocation?.path===path)requestAnimationFrame(()=>{if(firstMark.isConnected)pre.scrollTop=Math.max(0,firstMark.offsetTop-pre.offsetTop-40);});
+    if(!diagnostics.length&&view==='source'&&!file.redacted&&supportsProblemSource(path)){
+      const key=problemKey(), commitFiles=paths(), current=data;
+      void inspectProblems(commitFiles,[file]).then(result=>{
+        if(data===current)updateProblemReport(key,result,new Set([path]));
+      }).catch(()=>{});
     }
     code.append(fragment);pre.append(code);pre.tabIndex=0;content.replaceChildren();
     if(file.redacted)content.append(element('p','Possible credentials were hidden.','quiet'));
@@ -921,12 +1035,12 @@ $('panel').addEventListener('keydown',event=>{
     event.target.closest('input,textarea,select,[contenteditable]'))return;
   event.preventDefault();show(view==='source'?back:'menu');
 });
-$('home').onclick=()=>{stop();cycleRevision++;snapshots.clear();recent.clear();coverageReports.clear();riskReports.clear();assetSizes.clear();offlineMode=false;clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();void refreshSavedList();};
+$('home').onclick=()=>{clearTimeout(liveTimer);liveRequest?.abort();liveRate=null;liveChecked=null;stop();cycleRevision++;snapshots.clear();recent.clear();coverageReports.clear();riskReports.clear();assetSizes.clear();offlineMode=false;clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();void refreshSavedList();};
 $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
   if(timer){stop();render(false);return;}
-  if(['tour','dependencies','complexity','bus'].includes(view)||Object.hasOwn(workflowLabels,view)||(Object.hasOwn(advancedLabels,view)&&view!=='replay')||Object.hasOwn(platformLabels,view)||Object.hasOwn(proLabels,view))show('menu');
+  if(['tour','dependencies','complexity','bus'].includes(view)||Object.hasOwn(workflowLabels,view)||(Object.hasOwn(advancedLabels,view)&&view!=='replay')||Object.hasOwn(platformLabels,view)||Object.hasOwn(proLabels,view)||view==='proProblems')show('menu');
   started=true;if(frame===data.commits.length-1)move(0,false,false);
   $('play').textContent='Pause';sync();
   timer=setInterval(()=>{
@@ -934,49 +1048,100 @@ $('play').onclick=()=>{
     if(frame+interval>=data.commits.length-1){stop();move(data.commits.length-1);return;}move(frame+interval,false,false);
   },220);
 };
-setInterval(async()=>{
-  if(!data||offlineMode||!navigator.onLine||refreshing||timer||document.hidden||Date.now()<upstreamResumeAt)return;
-  const current=data;
-  refreshing=true;
+const liveSchedule=createLiveSchedule({baseMs:90000}),liveBadge=element('div','','pro-live-strip');
+const liveText=element('span'),syncButton=button('Sync now',()=>scheduleLive('resume'));
+liveText.setAttribute('role','status');liveBadge.hidden=true;liveBadge.append(liveText,syncButton);
+$('workspace').querySelector('.top').append(liveBadge);
+let liveTimer,liveRequest,liveState='Offline',liveTone='stale',liveRate=null,liveChecked=null;
+function setLiveBadge(state,tone='stale',{rate,sha}={}){
+  liveState=state;liveTone=tone;if(rate)liveRate=rate;
+  if(sha&&data)liveChecked=sha;
+  paintLiveBadge();
+}
+function paintLiveBadge(){
+  liveBadge.hidden=!data;
+  if(!data)return;
+  const short=(liveChecked??data.meta.head).slice(0,8),quota=liveRate?.quota;
+  const cache=snapshots.stats(),total=cache.hits+cache.misses;
+  const seconds=Number.isFinite(quota?.reset)?Math.max(0,Math.ceil(quota.reset-Date.now()/1000)):null;
+  const reset=seconds===null?'':seconds?' · resets in '+Math.ceil(seconds/60)+' min':' · reset window reached';
+  liveBadge.dataset.state=liveTone;
+  syncButton.disabled=offlineMode||!navigator.onLine||!!liveRequest;
+  liveText.textContent=liveState+' · '+short+' · '+(quota?.remaining??'—')+' GitHub requests remaining'+reset+
+    ' · '+(total?Math.round(cache.hits*100/total)+'%':'—')+' source cache'+(data.seedLimited?' · file inventory capped':'');
+}
+function scheduleLive(outcome='idle',delay=0){
+  clearTimeout(liveTimer);
+  if(!data||offlineMode)return;
+  const next=liveSchedule.next(outcome,{online:navigator.onLine,hidden:document.hidden,retryAfterMs:delay});
+  if(next!==null)liveTimer=setTimeout(syncLatest,next);
+}
+async function syncLatest(){
+  if(!data||offlineMode||!navigator.onLine||document.hidden||timer||liveRequest){
+    scheduleLive('initial');return;
+  }
+  const current=data,base=current.meta.head,repo=current.meta.repo,abort=new AbortController();
+  const deadline=AbortSignal.timeout(22000);
+  liveRequest=abort;paintLiveBadge();let outcome='idle',delay=0;
   try{
-    const latest=await fetchJson('/api/meta?'+new URLSearchParams({repo:current.meta.repo}));
-    if(data!==current||!shaOk(latest.head)||latest.head===current.meta.head)return;
-    notify('New commit found. Updating replay…');
-    const result=await ingest('/api/refresh',current.meta.repo,()=>{});
-    if(data!==current||result.meta.head===current.meta.head)return;
-    stop();const seen=head().sha,atHead=frame===current.commits.length-1;
-    data=hydrate(result);$('timeline').max=String(data.commits.length-1);
-    const idx=data.commits.findIndex(c=>c.sha===seen);
-    move(atHead||idx<0?data.commits.length-1:idx);notify('Replay updated with new GitHub commits.');
-    void checkRefreshedCycles(current.meta.head,data);
-  }catch(error){if(data===current&&error.retryableAt)notify('GitHub refresh paused by its rate limit. You can keep viewing this replay.');}finally{refreshing=false;}
-},90_000);
-async function checkRefreshedCycles(previousSha,current){
-  const run=++cycleRevision, active=()=>data===current&&run===cycleRevision;
-  const from=current.commits.findIndex(commit=>commit.sha===previousSha), to=current.commits.length-1;
-  if(from<0||from>=to){cycleText='Previous branch tip unavailable for cycle comparison.';return;}
-  const sourceSet=[paths(from),paths(to)];
-  try{
-    const reports=[];
-    for(const [i,at] of [from,to].entries()){
-      if(!active())return;
-      const snapshot=await analyzeSources(sourceSet[i],supportsDependencySource,active,()=>{},current.commits[at].sha,24);
-      if(!active())return;
-      reports.push({...analyzeDependencies(sourceSet[i],snapshot.sources),
-        complete:!current.truncated&&snapshot.sources.length===snapshot.eligibleCount});
+    const response=await fetch('/api/sync',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({repo,base}),signal:AbortSignal.any([abort.signal,deadline])});
+    const result=await response.json().catch(()=>null);
+    if(data!==current||abort.signal.aborted)return;
+    if(!response.ok){
+      delay=Math.max(parseRetryAfter(response.headers.get('Retry-After')),Number(result?.retryAfter||0)*1000);
+      outcome=response.status===429?'rate-limited':'error';
+      setLiveBadge(response.status===429?'Quota cooldown · cached view':'Sync unavailable · cached view');return;
     }
-    const delta=compareImportCycles(reports[0],reports[1],{previousPaths:sourceSet[0],currentPaths:sourceSet[1]});
-    const count=delta.introduced.length;
-    cycleText=count?count+' new circular '+(count===1?'group':'groups')+' in the refreshed commit.':
-      delta.suppressed?'Cycle check incomplete; no verified new cycle.':'No newly mapped cycles in the latest refresh.';
-    if(count&&active()){
-      notify(cycleText+' Open Import cycle alerts or Circular dependencies to inspect.');
-      if(view==='cycleAlerts'){
-        const status=$('cycle-live-result');if(status)status.textContent=cycleText;
+    if(result?.type==='retained'){
+      outcome='error';setLiveBadge(result.reason==='busy'?'Sync busy · cached view':
+        result.reason==='window_exceeded'?'Replay window full · re-import to continue':
+        result.reason==='not_fast_forward'?'Branch history changed · re-import to continue':'Cached replay · re-import if sync stays unavailable','stale',{rate:result.rate});return;
+    }
+    if(result?.type==='unchanged'&&result.base===base&&result.head===base){setLiveBadge('Up to date','live',{rate:result.rate,sha:base});
+      delay=Math.max(0,Number(result.rate?.pollInterval||0)*1000);return;}
+    const merged=mergeLiveDelta(current,result,{frameSha:head().sha});
+    if(merged.status!=='updated'){outcome='error';setLiveBadge('Unverified update · keeping replay','stale',{rate:result?.rate});return;}
+    const beforeKey=problemKey(),oldFrame=head().sha,previousSize=current.commits.length;
+    const changes=new Set(),removed=new Set(),history=current.history;
+    for(let i=previousSize;i<merged.snapshot.commits.length;i++){
+      const commit=merged.snapshot.commits[i];
+      for(const change of commit.changes){
+        const rows=history.get(change.path)??[];
+        rows.push({commit,change,i});history.set(change.path,rows);changes.add(change.path);
+        if(change.status==='D')removed.add(change.path);else removed.delete(change.path);
       }
     }
-  }catch{if(active())cycleText='Cycle check unavailable; retry after the next refresh.';}
+    data={...current,...merged.snapshot,history};
+    frame=data.commits.findIndex(commit=>commit.sha===merged.frameSha);
+    $('timeline').max=String(data.commits.length-1);
+    const following=oldFrame!==head().sha;
+    if(following){
+      sync(false);
+      if(view==='source'&&changes.has(selected)){
+        const oldScroll=$('info').scrollTop;render(false);$('info').scrollTop=oldScroll;
+      }else if(view==='replay'&&replayDraw)replayDraw(frame);
+      scanLatestProblems(beforeKey,changes,[...removed]);
+    }else $('timeline').value=String(frame);
+    outcome='success';delay=Math.max(0,Number(result.rate?.pollInterval||0)*1000);
+    setLiveBadge(merged.added+' new commit'+(merged.added===1?'':'s')+' · live','live',{rate:result.rate,sha:data.meta.head});
+    void rememberLiveReplay(data);
+  }catch{
+    if(!abort.signal.aborted&&data===current){outcome='error';setLiveBadge('Connection unavailable · cached view');}
+  }finally{
+    if(liveRequest===abort){liveRequest=null;paintLiveBadge();scheduleLive(outcome,delay);}
+  }
 }
+function connectivity(){
+  if(document.hidden||!navigator.onLine){
+    clearTimeout(liveTimer);liveRequest?.abort();
+    if(!navigator.onLine&&data)setLiveBadge('Offline · cached view');
+  }else scheduleLive('resume');
+}
+document.addEventListener('visibilitychange',connectivity);
+window.addEventListener('online',connectivity);
+window.addEventListener('offline',connectivity);
+setInterval(()=>{if(data&&!document.hidden)paintLiveBadge();},60000);
 let runningVersion,versionCheck=false;
 async function checkAppVersion(){
   if(document.hidden||versionCheck||!navigator.onLine)return;
@@ -1016,13 +1181,13 @@ const palette=createCommandPalette({
     const current=data, livePaths=paths();
     const actions=[
       ...['diagram','flow','tree'].map(mode=>({label:{diagram:'Diagram',flow:'Flowchart',tree:'File Tree'}[mode],group:'Views',run:()=>changeMap(mode)})),
-      ...Object.entries({...workflowLabels,...advancedLabels,...platformLabels,...proLabels}).map(([name,label])=>({label,group:'Views',run:()=>{if(mapMode==='tree')changeMap('diagram');show(name);}})),
+      ...Object.entries({...workflowLabels,...advancedLabels,...platformLabels,...proLabels,proProblems:'Problems'}).map(([name,label])=>({label,group:'Views',run:()=>{if(mapMode==='tree')changeMap('diagram');show(name);}})),
       ...[...new Set(livePaths.map(moduleOf).filter(Boolean))].map(name=>({label:name,group:'Modules',run:()=>focusModule(name)})),
       ...livePaths.map(path=>({label:path,group:'Files',run:()=>selectFile(path)})),
       ...data.commits.map((commit,i)=>({label:commit.sha.slice(0,8),group:'Commits',description:day(commit)+' · '+author(commit),keywords:commit.sha,
         run:()=>{stop();move(i);$('timeline').focus();}})),
     ];
-    if(!offlineMode)void fetchJson('/api/branches?'+new URLSearchParams({repo:current.meta.repo})).then(result=>{
+    if(!offlineMode&&navigator.onLine)void fetchJson('/api/branches?'+new URLSearchParams({repo:current.meta.repo})).then(result=>{
       if(signal.aborted||data!==current)return;
       update(actions.concat((result.branches??[]).map(branch=>({label:branch.name,group:'Branches',
         description:'Compare against '+result.defaultBranch,run:()=>{if(mapMode==='tree')changeMap('diagram');
