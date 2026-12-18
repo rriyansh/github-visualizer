@@ -29,7 +29,21 @@ export async function runWorkerJob(kind,value){
     const {scanProblems}=await import('./pro-problems.mjs');
     const diagnostics=scanProblems(paths,sources);
     const graph=analyzeDependencies(paths,sources.filter(x=>!x.redacted));
-    return {...diagnostics,edges:graph.edges.filter(x=>x.static).slice(0,4000).map(({from,to})=>({from,to}))};
+    const notes=[],read=new Set(diagnostics.checked);
+    const flagged=new Set();
+    for(const group of graph.cycles)for(const path of group){
+      if(!read.has(path)||flagged.has(path)||notes.length>=150)continue;
+      flagged.add(path);notes.push({id:path+':cycle',path,line:null,column:null,code:'module.static-cycle',severity:'warning',
+        message:'Part of a cycle in the statically resolved import graph.',fix:null});
+    }
+    const {analyzeCallGraph}=await import('./pro-ast.mjs');
+    const sampled=analyzeCallGraph(paths,sources.filter(x=>!x.redacted));
+    for(const fn of sampled.functions){
+      if(!read.has(fn.path)||!fn.unusedParameters.length||notes.length>=150)continue;
+      notes.push({id:fn.id+':unread',path:fn.path,line:fn.line,column:1,endLine:fn.line,endColumn:2,
+        code:'js.unread-parameter',severity:'info',message:'Parameter not read in this function: '+fn.unusedParameters.join(', ')+'. Review before removing it.',fix:null});
+    }
+    return {...diagnostics,problems:[...diagnostics.problems,...notes],edges:graph.edges.filter(x=>x.static).slice(0,4000).map(({from,to})=>({from,to}))};
   }
   if(kind==='previewProblem'){
     const {previewProblemFix}=await import('./pro-problems.mjs');
