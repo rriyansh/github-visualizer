@@ -53,6 +53,48 @@ See [analysis scope and limitations](docs/analytics.md).
 
 Node.js serves the browser app on loopback. The server resolves a public GitHub repository, fetches Git objects for its exact default-branch head into a temporary bare Git database, and streams import progress. It never checks out or runs repository code. History is capped at 200 first-parent commits; this view excludes commits only reachable through merge side parents. Large repositories are rejected above the 128 MiB budget, and text previews are capped at 256 KiB. Temporary repositories expire automatically. Share links contain the repository and SHA; the receiving user still needs to run the app and import the repository.
 
+## Public deployment and discovery
+
+The default listener is loopback-only and deliberately sends `noindex`. Search
+engines and social platforms cannot fetch links to `localhost`.
+
+To publish the landing page, set `VISUALIZER_PUBLIC_ORIGIN` to your actual public
+HTTPS origin, for example `https://visualizer.yourdomain.com`, and put the app
+behind a TLS reverse proxy that preserves that exact `Host` and streams NDJSON.
+Keep the Node listener on loopback; don't expose its port to the internet. The
+server never takes a canonical origin from forwarding headers.
+
+The configured host serves a canonical landing URL, `robots.txt`,
+`sitemap.xml`, SoftwareApplication JSON-LD and Open Graph/Twitter tags with a
+1200 × 630 PNG. Repository share URLs are not indexed as duplicate pages.
+Once deployed, submit the sitemap to Search Console and test the public URL
+in the relevant preview platform. Metadata does not guarantee indexing or a
+particular social preview.
+
+Public-host API access is **off by default**. To serve the interactive app on
+that host, opt in with `VISUALIZER_PUBLIC_API=1` only after configuring
+reverse-proxy access controls, per-client request limits, timeouts, and
+resource monitoring. Local use is unaffected. These changes do not create a
+public deployment or replace a deployment security review.
+
+## Requests and security
+
+Repository input is validated in the browser and again on the server. The
+server accepts public GitHub repositories only, keeps fetches on allowlisted
+origins, does not check out or run imported code, and sends a restrictive CSP
+and standard browser protections. Internal exceptions are not returned to
+the app. Authenticated GitHub API calls are optional: set the server-only
+`VISUALIZER_GITHUB_TOKEN` via a secret manager or environment, use the
+least-privileged credential suitable for public metadata, and never embed it
+in client bundles, URLs, or public logs. Git subprocesses do not inherit it.
+
+Exact source and short-lived reads use bounded in-memory caches; API errors
+and private code are not persisted by the browser. The app honors GitHub
+rate-limit hints and pauses automatic refresh while keeping the open replay
+available. HTTP cache validators avoid re-downloading unchanged static files.
+The web manifest and icons add install metadata; the app does not claim
+offline repository imports or service-worker support.
+
 ## Tests
 
 ```sh
