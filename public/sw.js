@@ -1,8 +1,9 @@
 /* Cache the app shell only. Public replay/source data belongs in explicitly managed IndexedDB. */
 const PREFIX='github-visualizer-shell-';
-const CACHE=PREFIX+'v3';
+const CACHE=PREFIX+'v4';
 const SHELL=new Set([
   '/','/index.html','/style.css','/liquid-glass.css','/cloud-photo.css','/app.mjs',
+  '/fonts.css','/dm-sans-latin.woff2','/dm-sans-ext.woff2','/ranchers-latin.woff2','/ranchers-ext.woff2',
   '/site.webmanifest','/favicon.svg','/app-icon-192.png','/app-icon-512.png','/social-preview.png',
   '/offline-store.mjs','/platform-panels.mjs','/platform-models.mjs','/visual-export.mjs','/command-palette.mjs','/license-check.mjs','/repository-input.mjs','/request-cache.mjs','/advanced-panels.mjs',
   '/insight-marks.mjs','/impact-analysis.mjs','/workflow-panels.mjs','/responsive-diagram.mjs',
