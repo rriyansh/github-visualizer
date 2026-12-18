@@ -29,11 +29,12 @@ async function boundedResponse(response,cap){
 export function createGitHubClient({fetcher=fetch,token,now=Date.now}={}){
   // Do not inherit generic credentials and never accept a token from the client.
   const credential=typeof token==='string'&&/^[A-Za-z0-9_-]{8,300}$/.test(token)?token:'';
-  let resumeAt=0;
+  let resumeAt=0,quota=null;
+  const readCount=(headers,key)=>{const value=headers.get(key);return typeof value==='string'&&/^\d{1,12}$/.test(value)?Number(value):null;};
   const limited=()=>new HttpError(429,'GitHub is rate limiting requests. Your current replay is still available.',{
     code:'github_rate_limit',retryAfter:Math.max(1,Math.ceil((resumeAt-now())/1000))
   });
-  return async function github(endpoint,signal,maxBytes=RESPONSE_CAP){
+  async function github(endpoint,signal,maxBytes=RESPONSE_CAP){
     const target=urlFor(endpoint);
     if(now()<resumeAt)throw limited();
     const deadline=AbortSignal.timeout(12000);
@@ -43,6 +44,9 @@ export function createGitHubClient({fetcher=fetch,token,now=Date.now}={}){
         headers:{accept:'application/vnd.github+json','user-agent':'GitHub-Visualizer',
           ...(credential?{authorization:'Bearer '+credential}:{})}});
     }catch{throw new HttpError(502,'Could not reach the GitHub API.');}
+    const remaining=readCount(response.headers,'x-ratelimit-remaining');
+    if(remaining!==null)quota={remaining,limit:readCount(response.headers,'x-ratelimit-limit'),
+      reset:readCount(response.headers,'x-ratelimit-reset'),checkedAt:now()};
     let limitedResponse=isRateLimited(response);
     if(!limitedResponse&&response.status===403){
       const info=await boundedResponse(response,8192).catch(()=>null);
@@ -60,5 +64,7 @@ export function createGitHubClient({fetcher=fetch,token,now=Date.now}={}){
       throw new HttpError(502,'GitHub could not provide repository details.');
     }
     return boundedResponse(response,Math.min(maxBytes,RESPONSE_CAP));
-  };
+  }
+  github.diagnostics=()=>({quota:quota?{...quota}:null,resumeAt:resumeAt>now()?resumeAt:null});
+  return github;
 }
