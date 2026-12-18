@@ -1,3 +1,4 @@
+import {decorateInsight} from './insight-marks.mjs';
 import {layoutGraph} from './graph.mjs';
 import {arrowGlyph} from './diagram-arrow.mjs';
 
@@ -43,6 +44,7 @@ export function createStructure(container,selectFile){
     badge.innerHTML='<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+icons[node.kind]+'</svg>';
     row.append(badge);
   };
+  let marks=new Map();
   function appendPage(){
     const fragment=doc.createDocumentFragment();
     for(const {node,depth,trail,next} of rows.slice(drawn,drawn+80)){
@@ -66,7 +68,7 @@ export function createStructure(container,selectFile){
         };
         if(node.kind==='folder')row.setAttribute('aria-expanded',String(open.has(node.path)));
       }
-      row.title=node.path;row.dataset.path=node.path;
+      row.title=node.path;row.dataset.path=node.path;decorateInsight(row,marks.get(node.path));
       if(mode==='tree'){
         const disclosure=doc.createElement('span');disclosure.className='structure-disclosure';disclosure.setAttribute('aria-hidden','true');
         disclosure.textContent=node.kind==='folder'?(open.has(node.path)?'▾':'▸'):'';row.append(disclosure);
@@ -125,6 +127,11 @@ export function createStructure(container,selectFile){
       if(selected!==nextSelected){
         titles.get(selected)?.removeAttribute('aria-current');selected=nextSelected;titles.get(selected)?.setAttribute('aria-current','true');
       }
+    },
+    setInsights(next){
+      if(next===marks)return;
+      marks=next;
+      for(const [path,node] of titles)decorateInsight(node,marks.get(path));
     },
     reset(){open.clear();key='';container.scrollTop=0;},
   };
