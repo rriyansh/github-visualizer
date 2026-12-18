@@ -1,3 +1,6 @@
+import {advancedLabels,advancedIcons,renderAdvanced} from './advanced-panels.mjs';
+import {collectMarks,commitMarks} from './insight-marks.mjs';
+import {compareImportCycles} from './impact-analysis.mjs';
 import {workflowLabels,workflowIcons,renderWorkflow} from './workflow-panels.mjs';
 import {createGraph} from './responsive-diagram.mjs';
 import {createStructure} from './structure.mjs';
@@ -23,9 +26,9 @@ const shaOk=s=>typeof s==='string'&&/^[a-f\d]{40}$/i.test(s);
 const repoInput=/^(?:https:\/\/(?:www\.)?github\.com\/)?([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
 const mark='<svg class="mark" aria-hidden="true" viewBox="0 0 16 16"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.22.49-2.69-1.07-2.69-1.07-.36-.92-.88-1.17-.88-1.17-.72-.49.06-.48.06-.48.8.06 1.22.82 1.22.82.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.67 7.67 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.31c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg>';
 $('info-logo').innerHTML=mark;
-const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels};
+const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels,...advancedLabels};
 const icons={
-  ...workflowIcons,
+  ...workflowIcons,...advancedIcons,
   files:'<path pathLength="1" class="file-outline" d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path pathLength="1" class="file-fold" d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path pathLength="1" class="file-back" d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/>',
   contributions:[0,1,2,1,3,4,0,2,4,1,3,2].map((level,i)=>'<rect width="4" height="4" rx=".8" x="'+(1+i%4*5.8)+'" y="'+(4+Math.floor(i/4)*6)+'" class="contribution-icon-level-'+level+'" style="--step:'+i+'"/>').join(''),
   churn:'<path d="M3 4v16h18M7 14v3m4-8v8m4-5v5m4-10v10" stroke-linecap="round"/>',
@@ -38,7 +41,9 @@ const icons={
 const icon=key=>{const node=element('span','','menu-icon menu-icon-'+key);node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';return node;};
 let data, graph, mapMode='diagram', frame=0, selected='', view='menu', back='menu', query='', filtered=false, cap=80;
 let runtimeTrace;
-const coverageReports=new Map();
+const coverageReports=new Map(), riskReports=new Map();
+const EMPTY_MARKS=new Map(), replayMarks=new WeakMap();
+let advancedMarks=EMPTY_MARKS, replayDraw, cycleText='', cycleRevision=0;
 let tourStep, churnWindow='0', churnLimit=25;
 const churnCache=new WeakMap();
 let dateChoice='', year, locale='en', started=false, timer, noticeTimer, activeImport=false, refreshing=false, epoch=0;
@@ -106,7 +111,17 @@ function paths(at=frame){
   }
   return output.sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
 }
+function displayMarks(){
+  let marks=advancedMarks;
+  if(view==='replay'){
+    const commit=head();
+    if(!replayMarks.has(commit))replayMarks.set(commit,commitMarks(commit));
+    marks=replayMarks.get(commit);
+  }
+  graph?.setInsights(marks);structure.setInsights(marks);
+}
 function sync(focus=false){
+  displayMarks();
   const files=paths();if(selected&&!files.includes(selected))files.push(selected);
   if(mapMode==='diagram'){graph?.render({repo:data.meta.repo,paths:files,selected});if(focus&&selected)graph?.focus(selected);}
   else structure.render(mapMode,files,selected);
@@ -137,7 +152,8 @@ function renderPlayMeta(commit,fetchPortrait=true){
 function stop(){clearInterval(timer);timer=null;$('play').textContent='Play';}
 function move(i,focus=false,redraw=true){
   frame=Math.max(0,Math.min(i,data.commits.length-1));sync(focus);
-  if(redraw&&view!=='menu')render(false);
+  if(view==='replay'&&replayDraw)replayDraw(frame);
+  else if(redraw&&view!=='menu')render(false);
 }
 function show(name){view=name;if(name!=='source')selected='';sync();render();}
 function selectFile(path){
@@ -157,7 +173,7 @@ function changeMap(mode){
   if(data)sync();
 }
 function setup(snapshot,pinned){
-  churnWindow='0';churnLimit=25;runtimeTrace=undefined;coverageReports.clear();
+  churnWindow='0';churnLimit=25;runtimeTrace=undefined;coverageReports.clear();riskReports.clear();cycleText='';cycleRevision++;
   data=hydrate(snapshot);frame=data.commits.length-1;selected='';view='menu';started=false;dateChoice='';year=undefined;
   if(shaOk(pinned)){const i=data.commits.findIndex(c=>c.sha===pinned);if(i>=0)frame=i;else notify('Shared commit is outside this replay window.');}
   $('workspace').hidden=false;$('landing').hidden=true;$('timeline').max=String(data.commits.length-1);
@@ -196,6 +212,7 @@ function exact(path,sha=head().sha){
 }
 function render(focus=true){
   const root=$('panel');root.replaceChildren();const revision=++epoch;
+  advancedMarks=EMPTY_MARKS;replayDraw=undefined;displayMarks();
   if(mapMode==='tree'){
     const detail=element('section','','tree-detail panel-view');
     const header=element('div','','tree-detail-nav');
@@ -213,12 +230,13 @@ function render(focus=true){
   }
   if(view==='menu'){
     const nav=element('nav','','menu');nav.setAttribute('aria-label','Repository information');
-    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour',...Object.keys(workflowLabels)]){
+    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour',...Object.keys(workflowLabels),...Object.keys(advancedLabels)]){
       if(name==='drift')nav.append(element('h4','Workflow analytics','suite-menu-label'));
+      if(name==='impact')nav.append(element('h4','Architecture & risk','suite-menu-label'));
       const action=button('',()=>{
         if(name==='files')cap=80;
         if(name==='tour'){stop();tourStep=undefined;}
-        if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name))stop();
+        if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name)||Object.hasOwn(advancedLabels,name))stop();
         show(name);
       });
       action.append(icon(name),element('span',labels[name]),element('span','›'));nav.append(action);
@@ -237,6 +255,29 @@ function render(focus=true){
   if(view==='bus')busPanel(page);
   if(view==='guide')guidePanel(page,revision);
   if(view==='tour')tourPanel(page,revision);
+  if(Object.hasOwn(advancedLabels,view)){
+    const {repo}=data.meta, sha=head().sha, key=repo+'@'+sha;
+    const active=()=>epoch===revision;
+    const sourcePaths=paths();
+    renderAdvanced(view,page,{
+      element,button,dropdown,active,all:sourcePaths,commits:data.commits,frame,
+      scan:(eligible,update)=>analyzeSources(sourcePaths,eligible,active,update,sha),
+      mark:rows=>{if(active()){advancedMarks=collectMarks(rows);displayMarks();}},
+      openSource:selectFile,openAt:(path,i)=>{stop();move(i,false,false);selectFile(path);},
+      move:delta=>{stop();move(frame+delta);},
+      playing:()=>Boolean(timer),setReplayDraw:draw=>{replayDraw=draw;},
+      atStatus:scanCoverage,trace:runtimeTrace?.key===key?runtimeTrace.edges:[],
+      complete:snapshot=>!data.truncated&&snapshot.sources.length===snapshot.eligibleCount,
+      alertText:cycleText,getRisk:()=>riskReports.get(key),
+      setRisk:value=>{riskReports.set(key,value);if(riskReports.size>4)riskReports.delete(riskReports.keys().next().value);},
+      checkRisk:async(packages,latest)=>{
+        const res=await fetch('/api/package-risk',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({consent:true,packages,latest}),signal:AbortSignal.timeout(10000)});
+        if(!res.ok)throw Error('Lookup failed.');
+        return res.json();
+      }
+    });
+  }
   if(Object.hasOwn(workflowLabels,view)){
     const {repo}=data.meta, sha=head().sha, key=repo+'@'+sha;
     const active=()=>epoch===revision;
@@ -376,8 +417,8 @@ function churnPanel(page){
 }
 const complexitySource=path=>!/\.d\.(?:ts|mts|cts)$/i.test(path)&&/\.(?:[cm]?[jt]s|pyw?)$/i.test(path);
 
-async function analyzeSources(all, eligible, active, update, sha=head().sha){
-  const {selected,eligibleCount}=sampleAnalysisPaths(all,eligible);
+async function analyzeSources(all, eligible, active, update, sha=head().sha, cap=60){
+  const {selected,eligibleCount}=sampleAnalysisPaths(all,eligible,cap);
   const sources=new Array(selected.length);
   let next=0, done=0, unavailable=0;
   update(0,selected.length,eligibleCount);
@@ -646,12 +687,12 @@ $('copy-ai').onclick=async()=>{
   }catch{notify('Could not copy AI context.');}finally{action.disabled=false;action.removeAttribute('aria-busy');}
 };
 $('load-form').onsubmit=event=>{event.preventDefault();void submit($('repo').value);};
-$('home').onclick=()=>{stop();clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();};
+$('home').onclick=()=>{stop();cycleRevision++;clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();};
 $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
   if(timer){stop();render(false);return;}
-  if(['tour','dependencies','complexity','bus'].includes(view)||Object.hasOwn(workflowLabels,view))show('menu');
+  if(['tour','dependencies','complexity','bus'].includes(view)||Object.hasOwn(workflowLabels,view)||(Object.hasOwn(advancedLabels,view)&&view!=='replay'))show('menu');
   started=true;if(frame===data.commits.length-1)move(0,false,false);
   $('play').textContent='Pause';sync();
   timer=setInterval(()=>{
@@ -673,8 +714,35 @@ setInterval(async()=>{
     data=hydrate(result);$('timeline').max=String(data.commits.length-1);
     const idx=data.commits.findIndex(c=>c.sha===seen);
     move(atHead||idx<0?data.commits.length-1:idx);notify('Replay updated with new GitHub commits.');
+    void checkRefreshedCycles(current.meta.head,data);
   }catch{/* A failed refresh leaves the current trusted snapshot intact. */}finally{refreshing=false;}
 },90_000);
+async function checkRefreshedCycles(previousSha,current){
+  const run=++cycleRevision, active=()=>data===current&&run===cycleRevision;
+  const from=current.commits.findIndex(commit=>commit.sha===previousSha), to=current.commits.length-1;
+  if(from<0||from>=to){cycleText='Previous branch tip unavailable for cycle comparison.';return;}
+  const sourceSet=[paths(from),paths(to)];
+  try{
+    const reports=[];
+    for(const [i,at] of [from,to].entries()){
+      if(!active())return;
+      const snapshot=await analyzeSources(sourceSet[i],supportsDependencySource,active,()=>{},current.commits[at].sha,24);
+      if(!active())return;
+      reports.push({...analyzeDependencies(sourceSet[i],snapshot.sources),
+        complete:!current.truncated&&snapshot.sources.length===snapshot.eligibleCount});
+    }
+    const delta=compareImportCycles(reports[0],reports[1],{previousPaths:sourceSet[0],currentPaths:sourceSet[1]});
+    const count=delta.introduced.length;
+    cycleText=count?count+' new circular '+(count===1?'group':'groups')+' in the refreshed commit.':
+      delta.suppressed?'Cycle check incomplete; no verified new cycle.':'No newly mapped cycles in the latest refresh.';
+    if(count&&active()){
+      notify(cycleText+' Open Import cycle alerts or Circular dependencies to inspect.');
+      if(view==='cycleAlerts'){
+        const status=$('cycle-live-result');if(status)status.textContent=cycleText;
+      }
+    }
+  }catch{if(active())cycleText='Cycle check unavailable; retry after the next refresh.';}
+}
 let runningVersion,versionCheck=false;
 async function checkAppVersion(){
   if(document.hidden||versionCheck)return;
