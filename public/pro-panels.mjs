@@ -137,8 +137,13 @@ export function renderPro(view,page,c){
     const pr=input('Public pull request URL',{placeholder:'https://github.com/owner/repo/pull/42'});
     const base=input('Base revision',{placeholder:'main, full SHA, or refs/tags/v1.0'});
     const head=input('Head revision',{placeholder:'feature/name or full SHA'});
-    page.append(note('Compare pinned revisions. Findings reflect the files actually read; tracked blob bytes are not production bundle size.'),pr.wrap,base.wrap,head.wrap,
-      run('Compare architecture',async()=>{
+    const follow=e('input');follow.type='checkbox';
+    const toggle=e('label','Follow moving revisions (90-second checks) ','trace-label');toggle.append(follow);
+    let interval,comparing=false;
+    const go=run('Compare architecture',async()=>{
+        if(comparing)return;
+        comparing=true;
+        try{
         const url=pr.field.value.trim(),a=base.field.value.trim(),b=head.field.value.trim();
         if((url&&(a||b))||(!url&&(!a||!b))){out('Use either a pull request URL or both revisions.');return;}
         out('Reading verified trees and a bounded source sample…');
@@ -158,7 +163,19 @@ export function renderPro(view,page,c){
           for(const x of group.items)marks.push({path:x.path??x.from,kind});
         }
         mark(marks);
-      },()=> 'Could not verify and compare these public revisions. Check both refs and try again.'),news,area);
+        }finally{comparing=false;}
+      },()=> 'Could not verify and compare these public revisions. Check both refs and try again.');
+    follow.onchange=()=>{
+      clearInterval(interval);
+      if(!follow.checked)return;
+      if(!area.childElementCount)go.click();
+      interval=setInterval(()=>{
+        if(!active()){clearInterval(interval);return;}
+        if(!document.hidden&&navigator.onLine&&!comparing)go.click();
+      },90000);
+    };
+    page.append(note('Compare pinned revisions. Findings reflect the files actually read; tracked blob bytes are not production bundle size.'),
+      pr.wrap,base.wrap,head.wrap,go,toggle,news,area);
   }
   function risk(){
     let sources=[],report,filter='all',latest;
@@ -170,9 +187,9 @@ export function renderPro(view,page,c){
       for(const warning of (report.warnings??[]).slice(0,4))if(typeof warning==='string')results.append(note(warning));
       const details=e('div','','analysis-card');details.hidden=true;results.append(details);
       if(!rows.length){results.append(note('No matching packages with a resolved lockfile record.'));return;}
-      list(results,rows,item=>row(item.name+(item.version?'@'+item.version:''),item.severity+' · '+(item.direct?'direct':'transitive')+
+      list(results,rows,item=>row(item.name+(item.version?'@'+item.version:''),item.severity+' · '+(item.declarationOnly?'pinned requirement':item.direct?'direct':'transitive')+
         ' · '+(item.latest?'Latest '+item.latest:'Latest not checked'),()=>{
-          details.hidden=false;details.replaceChildren(e('h4',item.name),note('Locked '+item.version+' · '+(item.license||'License evidence unavailable')+
+          details.hidden=false;details.replaceChildren(e('h4',item.name),note((item.declarationOnly?'Pinned ':'Locked ')+item.version+' · '+(item.license||'License evidence unavailable')+
             (item.majorBehind?' · '+item.majorBehind+' major version(s) behind':'')+'.'));
           if(item.licenseReason)details.append(note(item.licenseReason));
           if(item.advisories?.length)details.append(note('Listed advisories: '+item.advisories.join(', ')));
@@ -187,14 +204,14 @@ export function renderPro(view,page,c){
     async function build(){
       report=await analyzeInWorker('risk',{paths:[],sources,packageRisks:latest});
       if(!active())return;
-      out(report.totalPackages+' locked dependencies. Registry status is not inferred for packages that were not checked.');
+      out(report.totalPackages+' exact dependencies. Registry status is not inferred for packages that were not checked.');
       draw();
     }
     const load=run('Read dependency manifests',async()=>{sources=(await scan(riskPath,'Reading manifest evidence')).sources;if(active())await build();});
     const check=run('Check public registry versions',async()=>{
       if(!report?.packages?.length){out('Read dependency manifests first.');return;}
       const targets=report.packages.filter(x=>x.registryEvidence===true).slice(0,16)
-        .map(({name,version})=>({ecosystem:'npm',name,version}));
+        .map(({ecosystem,name,version})=>({ecosystem,name,version}));
       if(!targets.length){out('No verified public registry resolutions in the sample.');return;}
       out('Checking public package names and exact versions…');
       latest=await c.risk(targets);if(active())await build();
