@@ -2,12 +2,12 @@ import {analyzeInWorker} from './pro-worker-client.mjs';
 import {supportsProblemSource} from './pro-problems.mjs';
 
 const order={error:0,warning:1,info:2};
-const lineCount=(source)=>source===''?[]:source.replace(/\r\n/g,'\n').split('\n');
+const lineCount=(source)=>source===''?[]:source.split('\n');
 export function makeLocalPatch(path,base,changed){
   if(!supportsProblemSource(path)||typeof base!=='string'||typeof changed!=='string'||base===changed||/[\t\r\n]/.test(path))return '';
   const old=base.endsWith('\n'),safe=changed.endsWith('\n'),a=lineCount(base),b=lineCount(changed);
   if(old)a.pop();if(safe)b.pop();
-  const oldRows=a.map(line=>line.endsWith('\r')?line.slice(0,-1):line),newRows=b.map(line=>line.endsWith('\r')?line.slice(0,-1):line);
+  const oldRows=a,newRows=b;
   let leading=0,suffix=0;
   while(leading<oldRows.length&&leading<newRows.length&&oldRows[leading]===newRows[leading]&&
        !(leading===oldRows.length-1&&leading===newRows.length-1&&old!==safe))leading++;
@@ -44,7 +44,7 @@ export function renderProblems(page,c){
   let filter='all',report=c.current(),selection=0;
   const heading=e('div','','pro-problem-bar');
   const start=button('Scan this revision',async()=>{
-    start.disabled=true;status.textContent='Reading authenticated revision evidence…';
+    start.disabled=true;status.textContent='Reading verified revision evidence…';
     try{
       report=await scan((done,total)=>{if(active())status.textContent='Reading pinned files '+done+'/'+total+'…';});
       if(active())draw();
