@@ -12,17 +12,39 @@ const safePath=path=>typeof path==='string'&&path.length<=4096&&
 const encodePath=path=>path.split('/').map(encodeURIComponent).join('/');
 const isBranch=ref=>typeof ref==='string'&&ref.length<=120&&/^[a-z0-9_][a-z0-9._/-]*$(?![\s\S])/i.test(ref)&&!ref.includes('..')&&
   ref.split('/').every(part=>part&&!part.startsWith('.')&&!part.endsWith('.')&&!part.endsWith('.lock'));
-const safeRef=ref=>typeof ref==='string'&&(SHA.test(ref)||isBranch(ref));
+const tagName=ref=>typeof ref==='string'&&ref.startsWith('refs/tags/')?ref.slice(10):ref;
+const safeRef=ref=>typeof ref==='string'&&(SHA.test(ref)||isBranch(tagName(ref)));
+
+async function resolveTag(path,name,lookup,signal){
+  const ref=await lookup(path+'/git/ref/tags/'+encodeURIComponent(name),signal);
+  if(ref?.ref!=='refs/tags/'+name)throw error(502,'GitHub did not verify the tag.');
+  let obj=ref.object;
+  const seen=new Set();
+  for(let depth=0;depth<5;depth++){
+    if(!SHA.test(obj?.sha??'')||seen.has(obj.sha))break;
+    if(obj.type==='commit')return obj.sha.toLowerCase();
+    if(obj.type!=='tag')break;
+    seen.add(obj.sha);
+    const data=await lookup(path+'/git/tags/'+obj.sha,signal);
+    if(data?.sha!==obj.sha)break;
+    obj=data.object;
+  }
+  throw error(502,'GitHub did not verify the tagged commit.');
+}
 
 async function resolveRef(path,ref,lookup,signal){
-  if(!safeRef(ref))throw error(400,'Use a branch name or full commit SHA.');
-  const isCommit=SHA.test(ref);
-  const result=await lookup(path+(isCommit?'/git/commits/':'/branches/')+encodeURIComponent(ref),signal);
-  const sha=isCommit?result?.sha:result?.commit?.sha;
-  if(!SHA.test(sha??'')||(isCommit&&sha.toLowerCase()!==ref.toLowerCase()))
-    throw error(502,'GitHub did not verify the revision.');
-  if(!isCommit&&result.name!==ref)throw error(502,'GitHub did not verify the branch.');
-  return sha.toLowerCase();
+  if(!safeRef(ref))throw error(400,'Use a branch, tag, or full commit SHA.');
+  if(ref.startsWith('refs/tags/'))return resolveTag(path,tagName(ref),lookup,signal);
+  if(SHA.test(ref)){
+    const result=await lookup(path+'/git/commits/'+ref,signal);
+    if(!SHA.test(result?.sha??'')||result.sha.toLowerCase()!==ref.toLowerCase())throw error(502,'GitHub did not verify the revision.');
+    return result.sha.toLowerCase();
+  }
+  let result;
+  try{result=await lookup(path+'/branches/'+encodeURIComponent(ref),signal);}
+  catch(cause){if(cause?.status===404)return resolveTag(path,ref,lookup,signal);throw cause;}
+  if(result?.name!==ref||!SHA.test(result?.commit?.sha??''))throw error(502,'GitHub did not verify the branch.');
+  return result.commit.sha.toLowerCase();
 }
 
 function filesFrom(rows,expected){
@@ -62,7 +84,7 @@ export async function readRepositoryDiff(repo,payload,{lookup,signal}={}){
       pullRequest:number,mergeBase:null,
       publicHead:result.head.repo?.private===false&&(!result.head.repo.visibility||result.head.repo.visibility==='public')};
   }
-  if(!safeRef(payload.base)||!safeRef(payload.head))throw error(400,'Use branch names or full commit SHAs.');
+  if(!safeRef(payload.base)||!safeRef(payload.head))throw error(400,'Use branch names, tags, or full commit SHAs.');
   const [base,head]=await Promise.all([resolveRef(prefix,payload.base,lookup,signal),resolveRef(prefix,payload.head,lookup,signal)]);
   if(base===head)return {base,head,files:[],truncated:false,pullRequest:null,mergeBase:base,publicHead:true};
   const result=await lookup(prefix+'/compare/'+base+'...'+head+'?per_page=1',signal);
