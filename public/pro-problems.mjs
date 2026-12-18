@@ -111,7 +111,8 @@ function jsKey(property){
   return null;
 }
 
-function jsSource(source,path,report){
+const propertyNameForReview=node=>node.computed&&node.property?.type==='Literal'?node.property.value:!node.computed?node.property?.name:null;
+function jsSource(source,path,report,known){
   let tree, mode=path.toLowerCase().endsWith('.cjs')?'commonjs':'module';
   try{
     const options={ecmaVersion:'latest',sourceType:mode};
@@ -143,6 +144,23 @@ function jsSource(source,path,report){
         keys.set(name,mask===4?4:(previous&3)|mask);
       }
     }
+    if((node.type==='ImportDeclaration'||node.type==='ExportNamedDeclaration'||node.type==='ExportAllDeclaration')&&
+        typeof node.source?.value==='string'&&/^\.\.?\//.test(node.source.value)&&/\.[cm]?js$/i.test(node.source.value)){
+      const target=path.split('/').slice(0,-1);
+      let relative=true;
+      for(const part of node.source.value.split('/')){
+        if(!part||part==='.')continue;
+        if(part==='..'){if(!target.length){relative=false;break;}target.pop();}
+        else target.push(part);
+      }
+      if(!relative||!known.has(target.join('/')))
+        report('js.local-import','warning',node.source.start,node.source.end,'Explicit relative module absent from the imported file list. Verify build-specific resolution.');
+    }
+    if(node.type==='MemberExpression'&&!node.optional&&node.object?.type==='Literal'&&node.object.value===null)
+      report('js.literal-null-access','error',node.object.start,node.end,'Reading a property on literal null throws if this expression is reached.');
+    if(node.type==='AssignmentExpression'&&node.left?.type==='MemberExpression'&&
+      ['innerHTML','outerHTML'].includes(propertyNameForReview(node.left))&&node.right?.type!=='Literal')
+      report('js.dynamic-html','info',node.left.start,node.left.end,'Dynamic HTML assignment. Verify the value is trusted or sanitized.');
     if(node.type==='CatchClause'&&node.body.body.length===0)
       report('js.empty-catch','info',node.start,node.body.end,'Empty catch block. Review whether the failure should be handled.');
     if(node.type==='WithStatement'||(node.type==='CallExpression'&&node.callee?.type==='Identifier'&&node.callee.name==='eval'))
@@ -156,7 +174,8 @@ function jsSource(source,path,report){
 
 /** @param {string[]} paths @param {{path:string,content:string}[]} sources */
 export function scanProblems(paths,sources){
-  const supported=new Set((Array.isArray(paths)?paths:[]).slice(0,25_000).filter(supportsProblemSource));
+  const known=new Set((Array.isArray(paths)?paths:[]).slice(0,25_000));
+  const supported=new Set([...known].filter(supportsProblemSource));
   const seen=new Set(),problems=[];
   let scanned=0, chars=0, truncated=(paths?.length??0)>25_000;
   for(const file of (Array.isArray(sources)?sources:[]).slice(0,MAX_FILES*2)){
@@ -175,7 +194,7 @@ export function scanProblems(paths,sources){
         report('json.bom','error',0,1,'Strict JSON does not allow a leading byte-order mark.',
           {start:0,end:1,replacement:'',expected:'\uFEFF'});
       }else jsonSource(content,report);
-    }else jsSource(content,path,report);
+    }else jsSource(content,path,report,known);
   }
   problems.sort((a,b)=>a.path.localeCompare(b.path)||a.line-b.line||a.column-b.column||a.code.localeCompare(b.code));
   return {problems,scanned,checked:truncated?[]:[...seen],eligible:supported.size,skipped:supported.size-scanned,truncated};
