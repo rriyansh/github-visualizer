@@ -1,4 +1,5 @@
 const levels={
+  'problem-error':[10,'Verified source error'],'problem-warning':[9,'Source warning'],'problem-info':[4,'Source note'],'problem-healthy':[1,'No findings in supported source checks'],
   annotation:[2,'Local file annotation'],rule:[7,'Architecture rule violation'],regression:[7,'Architecture regression evidence'],
   outdated:[1,'Newer release available'], config:[2,'Configuration reference'],
   modified:[3,'Changed in this commit'], added:[4,'Added in this commit'],
