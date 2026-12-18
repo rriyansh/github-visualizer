@@ -2,7 +2,8 @@ const levels={
   outdated:[1,'Newer release available'], config:[2,'Configuration reference'],
   modified:[3,'Changed in this commit'], added:[4,'Added in this commit'],
   impacted:[5,'Downstream impact'], target:[6,'Selected analysis target'],
-  advisory:[7,'Listed advisory or circular dependency']
+  advisory:[7,'Listed advisory or circular dependency'],
+  license:[7,'License evidence needs review'], removed:[8,'Deleted in comparison']
 };
 
 // Ancestors inherit the strongest signal so collapsed folders stay informative.
