@@ -1,6 +1,6 @@
 /* Cache the app shell only. Public replay/source data belongs in explicitly managed IndexedDB. */
 const PREFIX='github-visualizer-shell-';
-const CACHE=PREFIX+'v1';
+const CACHE=PREFIX+'v2';
 const SHELL=new Set([
   '/','/index.html','/style.css','/liquid-glass.css','/cloud-photo.css','/app.mjs',
   '/site.webmanifest','/favicon.svg','/app-icon-192.png','/app-icon-512.png','/social-preview.png',
@@ -9,7 +9,7 @@ const SHELL=new Set([
   '/structure.mjs','/view-dock.mjs','/walkthrough.mjs','/bus-factor.mjs','/dependency-analysis.mjs',
   '/complexity-analysis.mjs','/churn.mjs','/syntax.mjs','/insights.mjs','/architecture-audit.mjs',
   '/coverage-map.mjs','/workflow-signals.mjs','/config-map.mjs','/package-risk.mjs','/diagram-arrow.mjs',
-  '/graph.mjs','/clouds.svg'
+  '/graph.mjs','/clouds.svg','/secret-redaction.mjs'
 ]);
 
 self.addEventListener('install',event=>{
