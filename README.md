@@ -26,6 +26,19 @@ Open **http://127.0.0.1:3000/**. No npm dependency install, Docker, database, lo
 - Copy a commit-pinned share link or a bounded AI context packet with repository metadata, a clone command, and available README/source excerpts. The app does not contact an AI service or execute the copied commands.
 - Get a notification and updated replay when a new default-branch commit is found. The visible, idle tab checks about every 90 seconds; GitHub's rate limits can delay updates.
 
+## Workflow analytics
+
+In the **Information** panel:
+
+- **Architecture drift:** compare module links at the selected commit against any earlier imported commit.
+- **Circular dependencies:** inspect directed dependency cycles, with inferred and observed links labeled separately.
+- **Dead code review:** start from inferred or user-supplied entry files and review unreachable source candidates. This does not delete or modify files.
+- **Branches:** view public branch tips and confirmed ahead/behind relationships to the live default branch.
+- **Test coverage:** load an existing LCOV or Istanbul report and open covered or uncovered files at the selected commit. No report is uploaded, and no tests execute.
+- **Tech debt hub:** prioritize and filter files by visible signals such as churn, concentration, complexity, cycles, reachability, or measured coverage.
+
+See [analytics methodology and limits](docs/analytics.md) for what each view can and cannot establish.
+
 ## How it works
 
 Node.js serves the browser app on loopback. The server resolves a public GitHub repository, fetches Git objects for its exact default-branch head into a temporary bare Git database, and streams import progress. It never checks out or runs repository code. History is capped at 200 first-parent commits; this view excludes commits only reachable through merge side parents. Large repositories are rejected above the 128 MiB budget, and text previews are capped at 256 KiB. Temporary repositories expire automatically. Share links contain the repository and SHA; the receiving user still needs to run the app and import the repository.
