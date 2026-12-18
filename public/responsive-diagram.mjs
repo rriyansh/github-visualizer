@@ -1,4 +1,5 @@
 import {decorateInsight} from './insight-marks.mjs';
+import {analyzeInWorker} from './pro-worker-client.mjs';
 import {layoutGraph} from './graph.mjs';
 import {arrowGlyph,connectorPath} from './diagram-arrow.mjs';
 
@@ -37,6 +38,7 @@ export function createGraph(container,{onSelect}={}){
   const nodes=new Map(), groupElements=new Map();
   let marks=new Map(), comparisonLinks=[], comparisonLayer;
   let repo,source,selected='',plan,count=0,width=0,height=0,queued=0,scale=1,measuredWidth=0,measuredHeight=0;
+  let version=0,layoutRequest=null,pendingFocus='',virtual=null,scrollFrame=0,destroyed=false;
   function register(node,element){
     if(!nodes.has(node.path))nodes.set(node.path,element);
     if(selected&&node.path===selected)element.setAttribute('aria-current','true');
@@ -136,10 +138,49 @@ export function createGraph(container,{onSelect}={}){
     if(drawn){body.append(layer);comparisonLayer=layer;}
   }
   function append(){
-    if(!plan||plan.compact)return;
+    if(!plan||plan.compact||virtual)return;
     const fragment=doc.createDocumentFragment();
     for(const item of plan.groups.slice(count,count+6))fragment.append(group(item));
     count=Math.min(plan.groups.length,count+6);body.append(fragment);more.hidden=count>=plan.groups.length;drawComparisonLinks();
+  }
+  function makeVirtual(){
+    const offsets=[0];
+    for(const item of plan.groups)offsets.push(offsets.at(-1)+72+88*Math.ceil(item.children.length/plan.cols));
+    virtual={offsets,start:-1,end:-1};more.hidden=true;
+  }
+  function drawWindow(force=false){
+    if(!virtual)return;
+    const {offsets}=virtual;
+    const index=y=>{
+      let lo=0,hi=offsets.length-1;
+      while(lo<hi){const m=(lo+hi+1)>>>1;if(offsets[m]<=y)lo=m;else hi=m-1;}
+      return lo;
+    };
+    const start=Math.min(plan.groups.length-1,index(Math.max(0,viewport.scrollTop/scale-380)));
+    const end=Math.min(plan.groups.length,index((viewport.scrollTop+viewport.clientHeight)/scale+460)+1);
+    if(!force&&virtual.start===start&&virtual.end===end)return;
+    const active=doc.activeElement?.dataset?.path;
+    virtual.start=start;virtual.end=end;nodes.clear();groupElements.clear();
+    const above=make('div','fitted-spacer'),below=make('div','fitted-spacer');
+    above.setAttribute('aria-hidden','true');below.setAttribute('aria-hidden','true');
+    above.style.height=offsets[start]+'px';below.style.height=(offsets.at(-1)-offsets[end])+'px';
+    const parts=[above];
+    for(let i=start;i<end;i++){
+      const section=group(plan.groups[i]);section.classList.add('fitted-virtual-group');
+      section.style.height=(offsets[i+1]-offsets[i])+'px';parts.push(section);
+    }
+    body.replaceChildren(...parts,below);
+    if(active&&nodes.has(active))nodes.get(active).focus({preventScroll:true});
+    drawComparisonLinks();
+  }
+  function followScroll(){
+    if(!virtual||scrollFrame)return;
+    scrollFrame=doc.defaultView.requestAnimationFrame(()=>{scrollFrame=0;drawWindow();});
+  }
+  viewport.addEventListener('scroll',followScroll,{passive:true});
+  function jumpWindow(index){
+    if(!virtual||index<0)return;
+    viewport.scrollTop=virtual.offsets[index]*scale;drawWindow();
   }
   const observer=new doc.defaultView.IntersectionObserver(entries=>{if(entries.some(x=>x.isIntersecting))append();},{root:viewport,rootMargin:'140px'});
   observer.observe(more);more.onclick=append;
@@ -147,14 +188,15 @@ export function createGraph(container,{onSelect}={}){
     if(!plan||plan.compact)return;
     const i=plan.groups.findIndex(item=>item.node.path===pathValue);
     if(i<0)return;
-    while(count<=i)append();
+    if(virtual)jumpWindow(i);else while(count<=i)append();
     const section=groupElements.get(pathValue);
     if(section)viewport.scrollTo({top:viewport.scrollTop+section.getBoundingClientRect().top-viewport.getBoundingClientRect().top-8,behavior:behavior()});
   }
   function focus(pathValue){
-    if(!plan||!pathValue)return false;
+    if(!pathValue)return false;
+    if(!plan||layoutRequest){pendingFocus=pathValue;return false;}
     const i=plan.groups.findIndex(item=>item.children.some(node=>node.path===pathValue));
-    if(i>=0)while(count<=i)append();
+    if(i>=0){if(virtual&&!nodes.has(pathValue))jumpWindow(i);else if(!virtual)while(count<=i)append();}
     const element=nodes.get(pathValue);
     if(!element)return false;
     const boundary=viewport.getBoundingClientRect(),rect=element.getBoundingClientRect();
@@ -167,9 +209,34 @@ export function createGraph(container,{onSelect}={}){
     const w=viewport.clientWidth,h=viewport.clientHeight;
     if(!repo||w<1||h<1)return;
     const keep=viewport.scrollTop;
-    measuredWidth=w;measuredHeight=h;width=Math.max(1,w/scale);height=h/scale;body.style.zoom=scale;plan=planDiagram(repo,source,width,Math.max(1,height-52));nodes.clear();groupElements.clear();body.replaceChildren();count=0;
-    if(plan.compact)paintCompact();else if(plan.groups.length)append();else{body.append(button(plan.tree.root,true));more.hidden=true;}
-    viewport.scrollTop=resetView?0:keep;drawComparisonLinks();
+    measuredWidth=w;measuredHeight=h;width=Math.max(1,w/scale);height=h/scale;body.style.zoom=scale;
+    const key=++version;
+    layoutRequest?.abort();layoutRequest=null;
+    const apply=next=>{
+      if(key!==version||destroyed)return;
+      layoutRequest=null;plan=next;virtual=null;nodes.clear();groupElements.clear();body.replaceChildren();count=0;
+      if(plan.compact)paintCompact();
+      else if(plan.groups.length>=120){makeVirtual();viewport.scrollTop=resetView?0:keep;drawWindow(true);}
+      else if(plan.groups.length)append();
+      else{body.append(button(plan.tree.root,true));more.hidden=true;}
+      viewport.scrollTop=resetView?0:keep;drawComparisonLinks();
+      if(pendingFocus){const target=pendingFocus;pendingFocus='';focus(target);}
+    };
+    if(source.length<=240){apply(planDiagram(repo,source,width,Math.max(1,height-52)));return;}
+    layoutRequest=new AbortController();
+    if(!plan){
+      const status=make('p','quiet','Laying out repository…');status.setAttribute('role','status');
+      body.replaceChildren(status);more.hidden=true;
+    }
+    analyzeInWorker('layout',{repo,paths:source,width,height:Math.max(1,height-52)},
+      {signal:layoutRequest.signal,timeout:12000}).then(apply,()=>{
+        if(key!==version||destroyed)return;
+        layoutRequest=null;
+        if(source.length<=600){apply(planDiagram(repo,source,width,Math.max(1,height-52)));return;}
+        nodes.clear();groupElements.clear();virtual=null;plan=null;more.hidden=true;
+        const status=make('p','quiet','The diagram worker could not finish. Try File Tree or reload the repository.');
+        status.setAttribute('role','status');body.replaceChildren(status);
+      });
   }
   const resize=new doc.defaultView.ResizeObserver(()=>{
     if(queued)return;
@@ -209,7 +276,7 @@ export function createGraph(container,{onSelect}={}){
       const resetView=nextRepo!==repo;
       nodes.get(selected)?.removeAttribute('aria-current');
       repo=nextRepo;source=nextPaths;selected=next||'';signature=key;
-      if(changed||!plan)redraw(resetView);
+      if(changed||!plan&&!layoutRequest)redraw(resetView);
       if(selected)nodes.get(selected)?.setAttribute('aria-current','true');
     },
     focus,
@@ -222,6 +289,8 @@ export function createGraph(container,{onSelect}={}){
         decorateInsight(element,marks.get(element.dataset.insightPath));
       for(const edge of body.querySelectorAll('[data-edge-path]'))setEdgeMark(edge);
     },
-    destroy(){observer.disconnect();resize.disconnect();if(queued)doc.defaultView.cancelAnimationFrame(queued);viewport.remove();reset.remove();}
+    destroy(){destroyed=true;layoutRequest?.abort();observer.disconnect();resize.disconnect();
+      if(queued)doc.defaultView.cancelAnimationFrame(queued);if(scrollFrame)doc.defaultView.cancelAnimationFrame(scrollFrame);
+      viewport.remove();reset.remove();}
   };
 }
