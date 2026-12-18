@@ -88,9 +88,19 @@ export function createStructure(container,selectFile){
   }
   more.onclick=appendPage;
   list.addEventListener('keydown',event=>{
-    if(mode!=='tree'||event.altKey||event.metaKey||event.ctrlKey)return;
+    if(event.altKey||event.metaKey||event.ctrlKey)return;
     const current=event.target.closest('button[data-path]');if(!current)return;
     const index=rows.findIndex(({node})=>node.path===current.dataset.path);if(index<0)return;
+    if(mode==='flow'){
+      const buttons=[...list.querySelectorAll('button[data-path]')], cursor=buttons.indexOf(current);
+      let next;
+      if(event.key==='ArrowDown'||event.key==='ArrowRight')next=buttons[cursor+1];
+      if(event.key==='ArrowUp'||event.key==='ArrowLeft')next=buttons[cursor-1];
+      if(event.key==='Home')next=buttons[0];
+      if(event.key==='End')next=buttons.at(-1);
+      if(next){event.preventDefault();next.focus();}
+      return;
+    }
     const {node}=rows[index];
     let target;
     switch(event.key){
