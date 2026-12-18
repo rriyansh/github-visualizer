@@ -1,3 +1,4 @@
+import {decorateInsight} from './insight-marks.mjs';
 import {layoutGraph} from './graph.mjs';
 import {arrowGlyph,connectorPath} from './diagram-arrow.mjs';
 
@@ -34,6 +35,7 @@ export function createGraph(container,{onSelect}={}){
   const reduced=()=>doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const behavior=()=>reduced()?'instant':'smooth';
   const nodes=new Map(), groupElements=new Map();
+  let marks=new Map();
   let repo,source,selected='',plan,count=0,width=0,height=0,queued=0;
   function register(node,element){
     if(!nodes.has(node.path))nodes.set(node.path,element);
@@ -43,6 +45,8 @@ export function createGraph(container,{onSelect}={}){
     const click=!isHeading&&(node.kind==='file'||node.kind==='folder'&&!plan.compact);
     const element=make(click?'button':'div','fitted-node fitted-node-'+node.kind,node.kind==='root'?repo:node.name);
     element.title=node.kind==='root'?repo:node.path;
+    element.dataset.insightPath=node.path;
+    decorateInsight(element,marks.get(node.path));
     if(click){
       element.type='button';element.dataset.path=node.path;
       element.setAttribute('aria-label',(node.kind==='folder'?'Open folder ':'Open file ')+node.path);
@@ -161,6 +165,12 @@ export function createGraph(container,{onSelect}={}){
       if(selected)nodes.get(selected)?.setAttribute('aria-current','true');
     },
     focus,
+    setInsights(next){
+      if(next===marks)return;
+      marks=next;
+      for(const element of body.querySelectorAll('[data-insight-path]'))
+        decorateInsight(element,marks.get(element.dataset.insightPath));
+    },
     destroy(){observer.disconnect();resize.disconnect();if(queued)doc.defaultView.cancelAnimationFrame(queued);viewport.remove();reset.remove();}
   };
 }
