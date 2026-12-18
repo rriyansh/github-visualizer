@@ -6,8 +6,10 @@ export function parseTreeSizes(buffer,{limit=6000}={}){
   for(let end=buffer.indexOf(0,start);end>=0;end=buffer.indexOf(0,start)){
     const raw=buffer.subarray(start,end);start=end+1;
     const tab=raw.indexOf(9);if(tab<0){unavailable++;continue;}
-    const match=/^100(?:644|755) blob [a-f0-9]{40} +([0-9]+)$/.exec(raw.subarray(0,tab).toString('ascii'));
-    if(!match)continue; // Symlinks, trees, and submodules are excluded.
+    const metadata=raw.subarray(0,tab).toString('latin1');
+    if(!/^100(?:644|755) blob /.test(metadata))continue; // Symlinks, trees, and submodules are excluded.
+    const match=/^100(?:644|755) blob [a-f0-9]{40}(?:[a-f0-9]{24})? +([0-9]+)$/.exec(metadata);
+    if(!match){unavailable++;continue;}
     let path;
     try{path=decoder.decode(raw.subarray(tab+1));}catch{unavailable++;continue;}
     const bytes=Number(match[1]);
