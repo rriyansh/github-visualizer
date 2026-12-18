@@ -184,7 +184,20 @@ export async function readHistory(cwd,head,{signal,progress}={}){
     commits.push({sha,date,author,authorId,changes});
     if(i%100===0)progress?.('Indexed '+commits.length+' commits…');
   }
-  return {commits:commits.reverse(),truncated:lines.length>5*LIMIT||shallow.size>0};
+  commits.reverse();
+  const truncated=lines.length>5*LIMIT||shallow.size>0;
+  let seedPaths=[],seedLimited=false;
+  if(truncated&&commits.length){
+    const raw=decode(await git(cwd,['ls-tree','-r','-z','--full-tree',commits[0].sha],{signal}));
+    const entries=raw.split('\0');
+    for(const entry of entries){
+      const match=/^100(?:644|755) blob [a-f0-9]{40}\t([\s\S]+)$/.exec(entry);
+      if(!match)continue;
+      if(seedPaths.length>=20000){seedLimited=true;break;}
+      seedPaths.push(match[1]);
+    }
+  }
+  return {commits,truncated,...(seedPaths.length?{seedPaths,seedLimited}:{})};
 }
 export async function readSource(cwd,sha,path,signal){
   if(!SHA.test(sha)||typeof path!=='string'||!path||Buffer.byteLength(path)>4096||/[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\\]/.test(path)||
@@ -212,6 +225,53 @@ async function importGit(meta,cwd,signal,progress){
   progress('Reading Git history and changed files…');
   return readHistory(cwd,meta.head,{signal,progress});
 }
+
+const SYNC_LIMIT=24, SYNC_WINDOW=240;
+const syncRetained=(repo,base,reason)=>({type:'retained',repo,base,reason});
+async function readSyncRef(repo,branch,lookup,signal){
+  if(!validBranchName(branch)||branch.split('/').some(part=>!part||part==='.'||part==='..'||part.includes('\\')))throw err(502,'The imported branch could not be verified.');
+  const ref=await lookup('/repos/'+repo+'/git/ref/heads/'+branch.split('/').map(encodeURIComponent).join('/'),signal,16384);
+  if(ref?.ref!=='refs/heads/'+branch||ref?.object?.type!=='commit'||!SHA.test(ref?.object?.sha))
+    throw err(502,'GitHub did not verify the imported branch head.');
+  return ref.object.sha;
+}
+async function readSyncDelta(cwd,{repo,tip,base,head,bound,signal}){
+  if(tip!==head){
+    await git(cwd,['fetch','--no-tags','--no-recurse-submodules','--no-write-fetch-head',
+      '--negotiation-tip='+tip,'https://github.com/'+repo+'.git',head],{signal,download:true});
+    if(await usage(cwd)>DISK)throw err(413,'Repository exceeds the local storage limit.');
+  }
+  // Do not pretend merge-side commits form part of the first-parent replay.
+  // Read the parent on every returned commit, requiring a contiguous base pin.
+  const raw=(await git(cwd,['log','--first-parent','-z','-n',String(bound+2),
+    '--format=%H%x00%aI%x00%an%x00%ae%x00%P',head],{signal,cap:128*1024})).toString().split('\0');
+  raw.pop();
+  if(raw.length%5)throw err(422,'Commit metadata could not be verified.');
+  const rows=[];let next=head;
+  for(let i=0;i<raw.length;i+=5){
+    const [sha,date,author,email,parents]=raw.slice(i,i+5);
+    if(sha!==next)throw err(422,'The replay chain was not contiguous.');
+    if(sha===base)break;
+    if(rows.length===bound)throw err(422,'The replay window could not be verified.');
+    const parent=parents.split(' ')[0];
+    if(!SHA.test(parent))throw err(422,'The previous replay is not on the first-parent chain.');
+    next=parent;rows.push({sha,parent,date,author,email});
+  }
+  if(next!==base||!rows.length||(tip!==base&&tip!==head&&!rows.some(row=>row.sha===tip)))
+    throw err(422,'The previous replay is not on the first-parent chain.');
+  let total=0;
+  const commits=[];
+  for(const {sha,parent,date,author,email} of rows.reverse()){
+    const diff=await git(cwd,['diff-tree','-r','--no-commit-id','--no-renames','--no-ext-diff','--no-textconv',
+      '--raw','--numstat','-z',parent,sha,'--'],{signal,cap:1024*1024});
+    const changes=parseDiff(diff);
+    if((total+=changes.length)>4000)throw err(413,'This sync exceeds the changed-file limit.');
+    const identity=email.trim().toLowerCase();
+    commits.push({sha,parent,date,author,authorId:identity?createHmac('sha256',authorKey).update(identity).digest('hex'):null,changes});
+  }
+  return commits;
+}
+
 const pinnedAssets=new Map([
   ['acorn.mjs', '76254fc76529713b4dfd2532972d17a991ffd9aafeebb1f977445b5506b9fb0b'],
   ['dm-sans-ext.woff2', '2e245f4ea3cbc7cbc0db4e966f4b9b354eb5c4d0e9e5ac24f27331b99fad4cdb'],
@@ -234,6 +294,7 @@ const localHost=host=>{
   return !!match&&(!match[1]||(+match[1]>=1&&+match[1]<=65535));
 };
 export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=queryPackageRisk,comparisonLookup=publicGitHub,
+  syncLookup=comparisonLookup,syncReader=readSyncDelta,
   publicOrigin=process.env.VISUALIZER_PUBLIC_ORIGIN,publicApi=process.env.VISUALIZER_PUBLIC_API==='1'}={}){
   const site=createSiteMetadata(publicOrigin), publicHost=site.origin?new URL(site.origin).host:null;
   const assets=new Map();
@@ -415,6 +476,57 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
           return json(200,{...comparison,evidence});
         }finally{diffReads--;}
       }
+
+      if(req.method==='POST'&&pathname==='/api/sync'){
+        if(req.headers.origin!==applicationOrigin)throw err(403,'Open the Visualizer to sync the imported replay.');
+        const payload=await body(req),repo=repoKey(payload?.repo),base=payload?.base;
+        if(typeof base!=='string'||base.length!==40||!SHA.test(base))throw err(400,'Send an exact replay commit SHA.');
+        const quota=()=>syncLookup.diagnostics?.()??null;
+        const retained=reason=>json(200,{...syncRetained(repo,base,reason),rate:quota()});
+        const entry=cache.get(repo);
+        if(!entry)return retained('not_imported');
+        const tip=entry.meta.head,index=entry.commits.findIndex(commit=>commit.sha===base);
+        if(index<0)return retained('base_not_cached');
+        if(busy)return retained('busy');
+        busy=true;entry.readers++;
+        const signal=AbortSignal.any([ctrl.signal,AbortSignal.timeout(17500)]);
+        try{
+          let head,relation;
+          try{
+            head=await readSyncRef(repo,entry.meta.defaultBranch,syncLookup,signal);
+            if(head===base){
+              if(tip!==base)return retained('not_fast_forward');
+              return json(200,{type:'unchanged',repo,base,head,rate:quota()});
+            }
+            const data=await syncLookup('/repos/'+repo+'/compare/'+base+'...'+head+'?per_page=1',signal,1024*1024);
+            relation=comparison(data,base,head);
+          }catch(error){
+            if(error?.status===429)throw error;
+            return retained('source_unavailable');
+          }
+          if(relation.relation!=='ahead'||relation.behind!==0||relation.mergeBase!==base)return retained('not_fast_forward');
+          if(relation.ahead>SYNC_LIMIT)return retained('window_exceeded');
+          if(tip===base&&entry.commits.length>=SYNC_WINDOW)return retained('window_exceeded');
+          let delta;
+          try{
+            delta=await syncReader(entry.cwd,{repo,tip,base,head,bound:relation.ahead,signal});
+          }catch{return retained('content_unavailable');}
+          if(signal.aborted||entry.expired||cache.get(repo)!==entry||!Array.isArray(delta)||!delta.length||delta.length>relation.ahead||
+            delta.at(-1)?.sha!==head||delta.some((row,i)=>!SHA.test(row?.sha)||row.parent!==(i?delta[i-1].sha:base)||!Array.isArray(row.changes)))
+            return retained('content_unavailable');
+          const tipIndex=tip===base?-1:delta.findIndex(commit=>commit.sha===tip);
+          if(tip!==base&&tipIndex<0)return retained('not_fast_forward');
+          const combined=[...entry.commits,...delta.slice(tipIndex+1)];
+          if(combined.length>SYNC_WINDOW)return retained('window_exceeded');
+          entry.commits=combined;
+          entry.meta={...entry.meta,head};
+          metadata.set(repo,{value:entry.meta,at:Date.now()});
+          return json(200,{type:'delta',repo,base,head,commits:delta,truncated:entry.truncated,window:SYNC_WINDOW,rate:quota()});
+        }finally{
+          busy=false;if(!--entry.readers&&entry.expired)void remove(entry.cwd);
+        }
+      }
+
       if(req.method==='GET'&&pathname==='/api/source'){
         const entry=cache.get(repoKey(q.get('repo'))),sha=q.get('sha')||'';
         if(!entry?.commits.some(c=>c.sha===sha))throw err(404,'Import this commit before opening its source.');
@@ -444,7 +556,7 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
             cache.set(key,entry);cwd=undefined;
           }
           entry.meta=info;
-          if(!res.destroyed&&!res.write(JSON.stringify({type:'result',meta:info,commits:entry.commits,truncated:entry.truncated})+'\n'))
+          if(!res.destroyed&&!res.write(JSON.stringify({type:'result',meta:info,commits:entry.commits,truncated:entry.truncated,seedPaths:entry.seedPaths,seedLimited:entry.seedLimited})+'\n'))
             await once(res,'drain',{signal:ctrl.signal});
         }catch(e){
           const failure=publicError(e);
