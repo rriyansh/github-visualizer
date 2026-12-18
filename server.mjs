@@ -4,6 +4,7 @@ import {readRegressionInputs} from './pro-compare.mjs';
 import {parseRepositoryInput} from './public/repository-input.mjs';
 import {isSensitiveSourcePath,redactSecrets} from './public/secret-redaction.mjs';
 import {HttpError,publicError,httpSecurityHeaders} from './http-security.mjs';
+import {createPushHints} from './live-webhooks.mjs';
 import {createGitHubClient} from './github-client.mjs';
 import {createSiteMetadata} from './site-metadata.mjs';
 import {queryPackageRisk} from './advisory-service.mjs';
@@ -295,9 +296,10 @@ const localHost=host=>{
 };
 export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=queryPackageRisk,comparisonLookup=publicGitHub,
   syncLookup=comparisonLookup,syncReader=readSyncDelta,
-  publicOrigin=process.env.VISUALIZER_PUBLIC_ORIGIN,publicApi=process.env.VISUALIZER_PUBLIC_API==='1'}={}){
+  publicOrigin=process.env.VISUALIZER_PUBLIC_ORIGIN,publicApi=process.env.VISUALIZER_PUBLIC_API==='1',
+  pushSecret=process.env.VISUALIZER_GITHUB_WEBHOOK_SECRET}={}){
   const site=createSiteMetadata(publicOrigin), publicHost=site.origin?new URL(site.origin).host:null;
-  const assets=new Map();
+  const assets=new Map(),pushHints=createPushHints(pushSecret);
   async function staticAsset(file){
     if(assets.has(file))return assets.get(file);
     const value=await readFile(join(root,file)).catch(()=>{throw err(404,'Asset not found.');});
@@ -372,6 +374,14 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
         (req.headers.origin&&req.headers.origin!==applicationOrigin))
         throw err(403,onPublic&&!publicApi?'This public site is a preview. Run GitHub Visualizer locally to import repositories.':'Only same-origin API requests are allowed.');
       if(req.method==='GET'&&pathname==='/api/version')return json(200,{revision:process.env.VISUALIZER_REVISION||null});
+      if(req.method==='POST'&&pathname==='/api/webhooks/github'){
+        await pushHints.receive(req);res.writeHead(204);return res.end();
+      }
+      if(req.method==='GET'&&pathname==='/api/live-hints'){
+        const key=repoKey(q.get('repo'));
+        if(!cache.has(key))throw err(404,'Import this public replay before opening live hints.');
+        pushHints.watch(key,res);return;
+      }
       if(req.method==='GET'&&pathname==='/api/diagnostics'){
         if(onPublic)throw err(404,'Local diagnostics are not available on the public host.');
         return json(200,lookup.diagnostics?.()??{quota:null,resumeAt:null});
@@ -496,7 +506,7 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
             head=await readSyncRef(repo,entry.meta.defaultBranch,syncLookup,signal);
             if(head===base){
               if(tip!==base)return retained('not_fast_forward');
-              return json(200,{type:'unchanged',repo,base,head,rate:quota()});
+              return json(200,{type:'unchanged',repo,base,head,rate:quota(),pushHints:pushHints.enabled});
             }
             const data=await syncLookup('/repos/'+repo+'/compare/'+base+'...'+head+'?per_page=1',signal,1024*1024);
             relation=comparison(data,base,head);
@@ -517,11 +527,11 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
           const tipIndex=tip===base?-1:delta.findIndex(commit=>commit.sha===tip);
           if(tip!==base&&tipIndex<0)return retained('not_fast_forward');
           const combined=[...entry.commits,...delta.slice(tipIndex+1)];
-          if(combined.length>SYNC_WINDOW)return retained('window_exceeded');
+          if(combined.length>SYNC_WINDOW||combined.reduce((n,row)=>n+row.changes.length,0)>25000)return retained('window_exceeded');
           entry.commits=combined;
           entry.meta={...entry.meta,head};
           metadata.set(repo,{value:entry.meta,at:Date.now()});
-          return json(200,{type:'delta',repo,base,head,commits:delta,truncated:entry.truncated,window:SYNC_WINDOW,rate:quota()});
+          return json(200,{type:'delta',repo,base,head,commits:delta,truncated:entry.truncated,window:SYNC_WINDOW,rate:quota(),pushHints:pushHints.enabled});
         }finally{
           busy=false;if(!--entry.readers&&entry.expired)void remove(entry.cwd);
         }
@@ -556,7 +566,7 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
             cache.set(key,entry);cwd=undefined;
           }
           entry.meta=info;
-          if(!res.destroyed&&!res.write(JSON.stringify({type:'result',meta:info,commits:entry.commits,truncated:entry.truncated,seedPaths:entry.seedPaths,seedLimited:entry.seedLimited})+'\n'))
+          if(!res.destroyed&&!res.write(JSON.stringify({type:'result',meta:{...info,pushHints:pushHints.enabled},commits:entry.commits,truncated:entry.truncated,seedPaths:entry.seedPaths,seedLimited:entry.seedLimited})+'\n'))
             await once(res,'drain',{signal:ctrl.signal});
         }catch(e){
           const failure=publicError(e);
