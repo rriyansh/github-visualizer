@@ -1,6 +1,7 @@
 import {parseTreeSizes} from './repo-sizes.mjs';
 import {readRepositoryDiff,readDiffEvidence} from './diff-api.mjs';
 import {parseRepositoryInput} from './public/repository-input.mjs';
+import {isSensitiveSourcePath,redactSecrets} from './public/secret-redaction.mjs';
 import {HttpError,publicError,httpSecurityHeaders} from './http-security.mjs';
 import {createGitHubClient} from './github-client.mjs';
 import {createSiteMetadata} from './site-metadata.mjs';
@@ -187,16 +188,20 @@ export async function readHistory(cwd,head,{signal,progress}={}){
 export async function readSource(cwd,sha,path,signal){
   if(!SHA.test(sha)||typeof path!=='string'||!path||Buffer.byteLength(path)>4096||path.includes('\0')||
     path.split('/').some(p=>!p||p==='.'||p==='..'))throw err(400,'Use an exact SHA and a repository-relative file path.');
+  if(isSensitiveSourcePath(path))throw err(403,'Credential files are not previewed.');
   const tree=await git(cwd,['--literal-pathspecs','ls-tree','-z',sha,'--',path],{signal,cap:8192});
   const entry=/^100(?:644|755) blob ([a-f0-9]{40})\t([\s\S]+)\0$/.exec(tree.toString());
   if(!entry||entry[2]!==path)throw err(404,'No regular file at this path in the selected commit.');
   const size=Number((await git(cwd,['cat-file','-s',entry[1]],{signal,cap:32})).toString().trim());
+  if(!Number.isSafeInteger(size)||size<0)throw err(422,'Source size could not be verified.');
   if(size>SOURCE)throw err(413,'Source preview is limited to 256 KiB.');
   const bytes=await git(cwd,['cat-file','blob',entry[1]],{signal,cap:SOURCE});
+  if(bytes.length!==size)throw err(422,'Source size did not match the Git object.');
   let content;
   try{if(bytes.includes(0))throw new Error();content=decode(bytes);}
   catch{throw err(415,'Binary or non-UTF-8 files cannot be previewed.');}
-  return {path,sha,content};
+  const safe=redactSecrets(content);
+  return {path,sha,content:safe.text,...(safe.redactions?{redacted:true}:{})};
 }
 async function importGit(meta,cwd,signal,progress){
   await git(cwd,['init','--bare','--template=','--quiet','.'],{signal});
