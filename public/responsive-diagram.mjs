@@ -146,11 +146,14 @@ export function createGraph(container,{onSelect}={}){
   function makeVirtual(){
     const offsets=[0];
     for(const item of plan.groups)offsets.push(offsets.at(-1)+72+88*Math.ceil(item.children.length/plan.cols));
-    virtual={offsets,start:-1,end:-1};more.hidden=true;
+    virtual={offsets,start:-1,end:-1,sections:new Map()};more.hidden=true;
   }
   function drawWindow(force=false){
     if(!virtual)return;
     const {offsets}=virtual;
+    const top=viewport.scrollTop/scale,bottom=(viewport.scrollTop+viewport.clientHeight)/scale;
+    if(!force&&virtual.start>=0&&(virtual.start===0||top>offsets[virtual.start]+165)&&
+      (virtual.end===plan.groups.length||bottom<offsets[virtual.end]-165))return;
     const index=y=>{
       let lo=0,hi=offsets.length-1;
       while(lo<hi){const m=(lo+hi+1)>>>1;if(offsets[m]<=y)lo=m;else hi=m-1;}
@@ -164,12 +167,22 @@ export function createGraph(container,{onSelect}={}){
     const above=make('div','fitted-spacer'),below=make('div','fitted-spacer');
     above.setAttribute('aria-hidden','true');below.setAttribute('aria-hidden','true');
     above.style.height=offsets[start]+'px';below.style.height=(offsets.at(-1)-offsets[end])+'px';
-    const parts=[above];
+    const parts=[above],previous=virtual.sections,next=new Map();
     for(let i=start;i<end;i++){
-      const section=group(plan.groups[i]);section.classList.add('fitted-virtual-group');
-      section.style.height=(offsets[i+1]-offsets[i])+'px';parts.push(section);
+      const item=plan.groups[i];let section=previous.get(i);
+      if(section){
+        if(!groupElements.has(item.node.path))groupElements.set(item.node.path,section);
+        for(const el of section.querySelectorAll('[data-path]')){
+          nodes.set(el.dataset.path,el);
+          if(el.dataset.path===selected)el.setAttribute('aria-current','true');else el.removeAttribute('aria-current');
+        }
+      }else{
+        section=group(item);section.classList.add('fitted-virtual-group');
+        section.style.height=(offsets[i+1]-offsets[i])+'px';
+      }
+      parts.push(section);next.set(i,section);
     }
-    body.replaceChildren(...parts,below);
+    virtual.sections=next;body.replaceChildren(...parts,below);
     if(active&&nodes.has(active))nodes.get(active).focus({preventScroll:true});
     drawComparisonLinks();
   }
