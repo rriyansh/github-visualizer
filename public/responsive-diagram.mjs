@@ -35,7 +35,7 @@ export function createGraph(container,{onSelect}={}){
   const reduced=()=>doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const behavior=()=>reduced()?'instant':'smooth';
   const nodes=new Map(), groupElements=new Map();
-  let marks=new Map();
+  let marks=new Map(), comparisonLinks=[], comparisonLayer;
   let repo,source,selected='',plan,count=0,width=0,height=0,queued=0,scale=1,measuredWidth=0,measuredHeight=0;
   function register(node,element){
     if(!nodes.has(node.path))nodes.set(node.path,element);
@@ -115,11 +115,31 @@ export function createGraph(container,{onSelect}={}){
     }
     return section;
   }
+  function drawComparisonLinks(){
+    comparisonLayer?.remove();comparisonLayer=undefined;
+    if(!comparisonLinks.length)return;
+    const rect=body.getBoundingClientRect();
+    if(!rect.width||!rect.height)return;
+    const layer=svg('svg');layer.classList.add('comparison-import-links');
+    layer.setAttribute('aria-hidden','true');layer.setAttribute('viewBox','0 0 '+(rect.width/scale)+' '+(rect.height/scale));
+    const point=element=>{
+      const box=element.getBoundingClientRect();
+      return [(box.left+box.width/2-rect.left)/scale,(box.top+box.height/2-rect.top)/scale];
+    };
+    let drawn=0;
+    for(const edge of comparisonLinks){
+      const from=nodes.get(edge.from),to=nodes.get(edge.to);if(!from||!to||from===to)continue;
+      const [x,y]=point(from),[a,b]=point(to);
+      const path=svg('path');path.setAttribute('d','M '+x+' '+y+' Q '+((x+a)/2+25)+' '+((y+b)/2-16)+' '+a+' '+b);
+      path.dataset.importChange=edge.kind;layer.append(path);drawn++;
+    }
+    if(drawn){body.append(layer);comparisonLayer=layer;}
+  }
   function append(){
     if(!plan||plan.compact)return;
     const fragment=doc.createDocumentFragment();
     for(const item of plan.groups.slice(count,count+6))fragment.append(group(item));
-    count=Math.min(plan.groups.length,count+6);body.append(fragment);more.hidden=count>=plan.groups.length;
+    count=Math.min(plan.groups.length,count+6);body.append(fragment);more.hidden=count>=plan.groups.length;drawComparisonLinks();
   }
   const observer=new doc.defaultView.IntersectionObserver(entries=>{if(entries.some(x=>x.isIntersecting))append();},{root:viewport,rootMargin:'140px'});
   observer.observe(more);more.onclick=append;
@@ -149,7 +169,7 @@ export function createGraph(container,{onSelect}={}){
     const keep=viewport.scrollTop;
     measuredWidth=w;measuredHeight=h;width=Math.max(1,w/scale);height=h/scale;body.style.zoom=scale;plan=planDiagram(repo,source,width,Math.max(1,height-52));nodes.clear();groupElements.clear();body.replaceChildren();count=0;
     if(plan.compact)paintCompact();else if(plan.groups.length)append();else{body.append(button(plan.tree.root,true));more.hidden=true;}
-    viewport.scrollTop=resetView?0:keep;
+    viewport.scrollTop=resetView?0:keep;drawComparisonLinks();
   }
   const resize=new doc.defaultView.ResizeObserver(()=>{
     if(queued)return;
@@ -193,6 +213,7 @@ export function createGraph(container,{onSelect}={}){
       if(selected)nodes.get(selected)?.setAttribute('aria-current','true');
     },
     focus,
+    setComparisonLinks(next){if(next!==comparisonLinks){comparisonLinks=next;drawComparisonLinks();}},
     setZoom(value){if(value!==scale){scale=value;redraw();}},
     setInsights(next){
       if(next===marks)return;
