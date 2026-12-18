@@ -35,6 +35,14 @@ export async function runWorkerJob(kind,value){
     const {buildLicenseReport}=await import('./license-check.mjs');
     return buildRiskMatrix(sources,{packageRisks:value.packageRisks,licenseReport:buildLicenseReport(sources)});
   }
+  if(kind==='dependencies'){
+    const {paths,sources}=inputs(value);
+    return analyzeDependencies(paths,sources,Array.isArray(value.observed)?value.observed.slice(0,1000):[]);
+  }
+  if(kind==='complexity'){
+    const {sources}=inputs(value);
+    return sources.map(({path,content})=>({path,...analyzeComplexity(path,content)}));
+  }
   if(kind==='metrics'){
     const {paths,sources}=inputs(value);
     const graph=analyzeDependencies(paths,sources);
