@@ -1,4 +1,5 @@
 import {platformLabels,platformIcons,renderPlatform} from './platform-panels.mjs';
+import {proLabels,proIcons,renderPro,annotationMarks} from './pro-panels.mjs';
 import {parseViewState,shareViewQuery} from './platform-models.mjs';
 import {saveOfflineReplay,loadOfflineReplay,listOfflineReplays,readOfflineFile,removeOfflineReplay} from './offline-store.mjs';
 import {createCommandPalette} from './command-palette.mjs';
@@ -33,9 +34,9 @@ const dateFormat=new Intl.DateTimeFormat('en',{dateStyle:'medium',timeZone:'UTC'
 const shaOk=s=>typeof s==='string'&&/^[a-f\d]{40}$/i.test(s);
 const mark='<svg class="mark" aria-hidden="true" viewBox="0 0 16 16"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.22.49-2.69-1.07-2.69-1.07-.36-.92-.88-1.17-.88-1.17-.72-.49.06-.48.06-.48.8.06 1.22.82 1.22.82.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.67 7.67 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.31c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg>';
 $('info-logo').innerHTML=mark;
-const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels,...advancedLabels,...platformLabels};
+const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels,...advancedLabels,...platformLabels,...proLabels};
 const icons={
-  ...workflowIcons,...advancedIcons,...platformIcons,
+  ...workflowIcons,...advancedIcons,...platformIcons,...proIcons,
   files:'<path pathLength="1" class="file-outline" d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path pathLength="1" class="file-fold" d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path pathLength="1" class="file-back" d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/>',
   contributions:[0,1,2,1,3,4,0,2,4,1,3,2].map((level,i)=>'<rect width="4" height="4" rx=".8" x="'+(1+i%4*5.8)+'" y="'+(4+Math.floor(i/4)*6)+'" class="contribution-icon-level-'+level+'"/>').join(''),
   churn:'<path d="M3 4v16h18M7 14v3m4-8v8m4-5v5m4-10v10" stroke-linecap="round"/>',
@@ -147,13 +148,17 @@ function paths(at=frame){
   }
   return output.sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
 }
+let noteMarks=new Map(),noteScope='',annotationTarget='';
 function displayMarks(){
+  const scope=data?data.meta.repo+'@'+head().sha:'';
+  if(noteScope!==scope){noteScope=scope;noteMarks=scope?collectMarks(annotationMarks(data.meta.repo,head().sha)):new Map();}
   let marks=advancedMarks;
   if(view==='replay'){
     const commit=head();
     if(!replayMarks.has(commit))replayMarks.set(commit,commitMarks(commit));
     marks=replayMarks.get(commit);
   }
+  if(noteMarks.size)marks=new Map([...noteMarks,...marks]);
   graph?.setInsights(marks);structure.setInsights(marks);
 }
 function sync(focus=false){
@@ -369,14 +374,15 @@ function render(focus=true){
   }
   if(view==='menu'){
     const nav=element('nav','','menu');nav.setAttribute('aria-label','Repository information');
-    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour',...Object.keys(workflowLabels),...Object.keys(advancedLabels),...Object.keys(platformLabels)]){
+    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour',...Object.keys(workflowLabels),...Object.keys(advancedLabels),...Object.keys(platformLabels),...Object.keys(proLabels)]){
       if(name==='drift')nav.append(element('h4','Workflow analytics','suite-menu-label'));
       if(name==='impact')nav.append(element('h4','Architecture & risk','suite-menu-label'));
       if(name==='exports')nav.append(element('h4','Developer workspace','suite-menu-label'));
+      if(name==='proAst')nav.append(element('h4','Pro workspace','suite-menu-label'));
       const action=button('',()=>{
         if(name==='files')cap=80;
         if(name==='tour'){stop();tourStep=undefined;}
-        if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name)||Object.hasOwn(advancedLabels,name)||Object.hasOwn(platformLabels,name))stop();
+        if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name)||Object.hasOwn(advancedLabels,name)||Object.hasOwn(platformLabels,name)||Object.hasOwn(proLabels,name))stop();
         show(name);
       });
       action.dataset.action=name;
@@ -431,6 +437,26 @@ function render(focus=true){
       canInstall:!!installPrompt
     });
     if(view==='diff')diffPreset=undefined;
+  }
+  if(Object.hasOwn(proLabels,view)){
+    const active=()=>epoch===revision,current=paths(), commit=head(), repo=data.meta.repo;
+    const startPath=view==='proWorkspace'?annotationTarget:selected;
+    if(view==='proWorkspace')annotationTarget='';
+    const request=async (route,payload,timeout)=>{
+      const response=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload),signal:AbortSignal.timeout(timeout)});
+      const model=await response.json().catch(()=>null);
+      if(!response.ok||!model)throw requestError(model,response,'Analysis request failed.');
+      return model;
+    };
+    renderPro(view,page,{element,button,dropdown,active,all:current,commit,repo,selected:startPath,
+      scan:(eligible,update)=>analyzeSources(current,eligible,active,update,commit.sha),
+      openSource:selectFile,mark:rows=>{if(active()){advancedMarks=collectMarks(rows);displayMarks();}},
+      refreshMarks:()=>{noteScope='';displayMarks();},cacheStats:()=>snapshots.stats(),
+      diagnostics:()=>fetchJson('/api/diagnostics'),
+      regression:payload=>request('/api/regression',{repo,...payload},20000),
+      risk:packages=>request('/api/package-risk',{consent:true,latest:true,packages},10500)
+    });
   }
   if(Object.hasOwn(advancedLabels,view)){
     const {repo}=data.meta, sha=head().sha, key=repo+'@'+sha;
@@ -515,6 +541,7 @@ function sourcePanel(page,revision,showHistory=true){
   const path=selected,sha=head().sha;
   page.append(element('h4',path,'source-title'));
   if(shaOk(sha)&&!isSensitiveSourcePath(path)){
+    page.append(button('Annotate file',()=>{if(mapMode==='tree')changeMap('diagram');annotationTarget=path;show('proWorkspace');}));
     const anchor=element('a','','glass');anchor.href=repoUrl().replace(/\/$/,'')+'/blob/'+sha+'/'+path.split('/').map(encodeURIComponent).join('/');
     anchor.target='_blank';anchor.rel='noopener noreferrer';anchor.innerHTML=mark+'<span>Open</span>';anchor.setAttribute('aria-label','Open file on GitHub');page.append(anchor);
   }
@@ -892,7 +919,7 @@ $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
   if(timer){stop();render(false);return;}
-  if(['tour','dependencies','complexity','bus'].includes(view)||Object.hasOwn(workflowLabels,view)||(Object.hasOwn(advancedLabels,view)&&view!=='replay')||Object.hasOwn(platformLabels,view))show('menu');
+  if(['tour','dependencies','complexity','bus'].includes(view)||Object.hasOwn(workflowLabels,view)||(Object.hasOwn(advancedLabels,view)&&view!=='replay')||Object.hasOwn(platformLabels,view)||Object.hasOwn(proLabels,view))show('menu');
   started=true;if(frame===data.commits.length-1)move(0,false,false);
   $('play').textContent='Pause';sync();
   timer=setInterval(()=>{
@@ -978,7 +1005,7 @@ const palette=createCommandPalette({
     const current=data, livePaths=paths();
     const actions=[
       ...['diagram','flow','tree'].map(mode=>({label:{diagram:'Diagram',flow:'Flowchart',tree:'File Tree'}[mode],group:'Views',run:()=>changeMap(mode)})),
-      ...Object.entries({...workflowLabels,...advancedLabels,...platformLabels}).map(([name,label])=>({label,group:'Views',run:()=>{if(mapMode==='tree')changeMap('diagram');show(name);}})),
+      ...Object.entries({...workflowLabels,...advancedLabels,...platformLabels,...proLabels}).map(([name,label])=>({label,group:'Views',run:()=>{if(mapMode==='tree')changeMap('diagram');show(name);}})),
       ...[...new Set(livePaths.map(moduleOf).filter(Boolean))].map(name=>({label:name,group:'Modules',run:()=>focusModule(name)})),
       ...livePaths.map(path=>({label:path,group:'Files',run:()=>selectFile(path)})),
       ...data.commits.map((commit,i)=>({label:commit.sha.slice(0,8),group:'Commits',description:day(commit)+' · '+author(commit),keywords:commit.sha,
