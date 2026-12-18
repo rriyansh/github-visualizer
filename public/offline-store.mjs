@@ -122,7 +122,9 @@ async function getOffline(repo){
 }
 export async function loadOfflineReplay(repo){
   const entry=await getOffline(repo);
-  return entry?{snapshot:entry.snapshot,fileCount:entry.files.length}:null;
+  if(!entry)return null;
+  const snapshot={...entry.snapshot,meta:{...entry.snapshot.meta,owner:{...entry.snapshot.meta.owner,avatarUrl:''}}};
+  return {snapshot,fileCount:entry.files.length};
 }
 export async function listOfflineReplays(){
   return transact('readonly',(store,set)=>{
