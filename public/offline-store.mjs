@@ -23,7 +23,7 @@ function avatar(value){
 export function prepareOfflineReplay(snapshot,{files=[],now=Date.now()}={}){
   const identity=parseRepositoryInput(snapshot?.meta?.repo);
   const incoming=snapshot?.commits;
-  if(!identity||!Array.isArray(incoming)||!incoming.length||incoming.length>201)throw new Error('This replay cannot be saved offline.');
+  if(!identity||!Array.isArray(incoming)||!incoming.length||incoming.length>240)throw new Error('This replay cannot be saved offline.');
   const commits=[], known=new Set();
   let changesSeen=0;
   for(const row of incoming){
@@ -46,7 +46,8 @@ export function prepareOfflineReplay(snapshot,{files=[],now=Date.now()}={}){
     owner:{login:/^[a-z\d-]{1,39}$/i.test(owner)?owner:identity.owner,
       bio:string(snapshot.meta.owner?.bio,512),avatarUrl:avatar(snapshot.meta.owner?.avatarUrl),
       url:'https://github.com/'+identity.owner}};
-  const replay={type:'result',meta,commits,truncated:snapshot.truncated===true};
+  const seedPaths=Array.isArray(snapshot.seedPaths)?[...new Set(snapshot.seedPaths.slice(0,20000).filter(cleanPath))]:[];
+  const replay={type:'result',meta,commits,truncated:snapshot.truncated===true,...(seedPaths.length?{seedPaths,seedLimited:snapshot.seedLimited===true}:{})};
   let bytes=sizeOf(replay);
   if(bytes>MAX_REPLAY_BYTES)throw new Error('This replay is too large to save offline.');
   const documents=[], stored=new Set();
