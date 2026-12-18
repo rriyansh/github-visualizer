@@ -302,7 +302,7 @@ async function openSaved(repo,restored){
   try{
     const record=await loadOfflineReplay(repo);
     if(!record){showImportFailure('No saved replay for this repository. Connect to import it.');return;}
-    offlineMode=true;setup(record.snapshot,restored?.sha);
+    offlineMode=true;closePushHints();setup(record.snapshot,restored?.sha);
     setLiveBadge('Offline · saved replay','stale',{sha:record.snapshot.meta.head});
     configureView(restored);
     notify('Opened saved replay · '+record.fileCount+' source files available offline.');
@@ -400,7 +400,7 @@ async function submit(raw,pinned,restored){
   progress('Checking repository…');
   let failed=false;
   try{const snapshot=await ingest('/api/import',input.key,progress);offlineMode=false;setup(snapshot,pinned);configureView(restored);
-    void rememberLiveReplay(snapshot);setLiveBadge('Live','live',{sha:snapshot.meta.head});scheduleLive('initial');}
+    void rememberLiveReplay(snapshot);setLiveBadge('Live','live',{sha:snapshot.meta.head});connectPushHints();scheduleLive('initial');}
   catch(error){
     if(error.network){
       const stored=await loadOfflineReplay(input.key).catch(()=>null);
@@ -1038,7 +1038,7 @@ $('panel').addEventListener('keydown',event=>{
     event.target.closest('input,textarea,select,[contenteditable]'))return;
   event.preventDefault();show(view==='source'?back:'menu');
 });
-$('home').onclick=()=>{clearTimeout(liveTimer);liveRequest?.abort();liveRate=null;liveChecked=null;reimportNeeded=false;stop();cycleRevision++;snapshots.clear();recent.clear();coverageReports.clear();riskReports.clear();assetSizes.clear();offlineMode=false;clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();void refreshSavedList();};
+$('home').onclick=()=>{clearTimeout(liveTimer);liveRequest?.abort();closePushHints();liveRate=null;liveChecked=null;reimportNeeded=false;stop();cycleRevision++;snapshots.clear();recent.clear();coverageReports.clear();riskReports.clear();assetSizes.clear();offlineMode=false;clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();void refreshSavedList();};
 $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
@@ -1055,7 +1055,7 @@ const liveSchedule=createLiveSchedule({baseMs:90000}),liveBadge=element('div',''
 const liveText=element('span'),syncButton=button('Sync now',()=>scheduleLive('resume')),reloadReplay=button('Re-import replay',()=>void reimportLive());
 liveText.setAttribute('role','status');liveBadge.hidden=true;reloadReplay.hidden=true;liveBadge.append(liveText,syncButton,reloadReplay);
 $('workspace').querySelector('.top').append(liveBadge);
-let liveTimer,liveRequest,liveState='Offline',liveTone='stale',liveRate=null,liveChecked=null,reimportNeeded=false;
+let liveTimer,liveRequest,hintChannel,hintRepo,liveState='Offline',liveTone='stale',liveRate=null,liveChecked=null,reimportNeeded=false;
 function setLiveBadge(state,tone='stale',{rate,sha}={}){
   liveState=state;liveTone=tone;if(rate)liveRate=rate;
   if(sha&&data)liveChecked=sha;
@@ -1075,6 +1075,22 @@ function paintLiveBadge(){
   liveText.textContent=liveState+' · '+short+' · '+(quota?.remaining??'—')+' GitHub requests remaining'+reset+
     ' · '+(total?Math.round(cache.hits*100/total)+'%':'—')+' source cache'+(data.seedLimited?' · file inventory capped':'');
 }
+function closePushHints(){
+  hintChannel?.close();hintChannel=null;hintRepo=null;
+}
+function connectPushHints(enabled=data?.meta?.pushHints===true){
+  if(!enabled||!data||offlineMode||document.hidden||!navigator.onLine||typeof EventSource!=='function'){
+    closePushHints();return;
+  }
+  const repo=data.meta.repo;
+  if(hintRepo===repo)return;
+  closePushHints();hintRepo=repo;
+  hintChannel=new EventSource('/api/live-hints?'+new URLSearchParams({repo}));
+  hintChannel.addEventListener('head',event=>{
+    if(!data||data.meta.repo!==repo)return;
+    try{const notice=JSON.parse(event.data);if(shaOk(notice.sha)&&notice.sha!==data.meta.head)scheduleLive('resume');}catch{/* Never apply an unverified hint. */}
+  });
+}
 function scheduleLive(outcome='idle',delay=0){
   clearTimeout(liveTimer);
   if(!data||offlineMode)return;
@@ -1093,7 +1109,7 @@ async function reimportLive(){
     const at=pinned?data.commits.findIndex(commit=>commit.sha===old):-1;
     frame=at<0?data.commits.length-1:at;$('timeline').max=String(data.commits.length-1);
     offlineMode=false;reimportNeeded=false;sync();render(false);
-    setLiveBadge('Up to date','live',{sha:data.meta.head});
+    setLiveBadge('Up to date','live',{sha:data.meta.head});connectPushHints();
     void rememberLiveReplay(data);
   }catch{if(data===prior)setLiveBadge('Re-import unavailable · keeping replay');}
   finally{activeImport=false;paintLiveBadge();scheduleLive('initial');}
@@ -1116,12 +1132,15 @@ async function syncLatest(){
       setLiveBadge(response.status===429?'Quota cooldown · cached view':'Sync unavailable · cached view');return;
     }
     if(result?.type==='retained'){
-      outcome='error';reimportNeeded=['not_imported','not_fast_forward','base_not_cached','window_exceeded'].includes(result.reason);
+      outcome='error';delay=Math.max(0,Number(result.rate?.pollInterval||0)*1000);
+      reimportNeeded=['not_imported','not_fast_forward','base_not_cached','window_exceeded'].includes(result.reason);
+      if(reimportNeeded)closePushHints();
       setLiveBadge(result.reason==='busy'?'Sync busy · cached view':
         result.reason==='window_exceeded'?'Replay window full · re-import to continue':
         result.reason==='not_fast_forward'?'Branch history changed · re-import to continue':'Cached replay · re-import if sync stays unavailable','stale',{rate:result.rate});return;
     }
-    if(result?.type==='unchanged'&&result.base===base&&result.head===base){reimportNeeded=false;setLiveBadge('Up to date','live',{rate:result.rate,sha:base});
+    if(result?.type==='unchanged'&&result.base===base&&result.head===base){
+      data.meta.pushHints=result.pushHints===true;connectPushHints();reimportNeeded=false;setLiveBadge('Up to date','live',{rate:result.rate,sha:base});
       delay=Math.max(0,Number(result.rate?.pollInterval||0)*1000);return;}
     const merged=mergeLiveDelta(current,result,{frameSha:head().sha});
     if(merged.status!=='updated'){outcome='error';setLiveBadge('Unverified update · keeping replay','stale',{rate:result?.rate});return;}
@@ -1136,6 +1155,7 @@ async function syncLatest(){
       }
     }
     data={...current,...merged.snapshot,history};
+    data.meta.pushHints=result.pushHints===true;connectPushHints();
     frame=data.commits.findIndex(commit=>commit.sha===merged.frameSha);
     $('timeline').max=String(data.commits.length-1);
     const following=oldFrame!==head().sha;
@@ -1157,9 +1177,9 @@ async function syncLatest(){
 }
 function connectivity(){
   if(document.hidden||!navigator.onLine){
-    clearTimeout(liveTimer);liveRequest?.abort();
+    clearTimeout(liveTimer);liveRequest?.abort();closePushHints();
     if(!navigator.onLine&&data)setLiveBadge('Offline · cached view');
-  }else scheduleLive('resume');
+  }else{connectPushHints();scheduleLive('resume');}
 }
 document.addEventListener('visibilitychange',connectivity);
 window.addEventListener('online',connectivity);
