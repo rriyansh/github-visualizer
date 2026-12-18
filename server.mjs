@@ -187,7 +187,7 @@ export async function readHistory(cwd,head,{signal,progress}={}){
   return {commits:commits.reverse(),truncated:lines.length>5*LIMIT||shallow.size>0};
 }
 export async function readSource(cwd,sha,path,signal){
-  if(!SHA.test(sha)||typeof path!=='string'||!path||Buffer.byteLength(path)>4096||path.includes('\0')||
+  if(!SHA.test(sha)||typeof path!=='string'||!path||Buffer.byteLength(path)>4096||/[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069\\]/.test(path)||
     path.split('/').some(p=>!p||p==='.'||p==='..'))throw err(400,'Use an exact SHA and a repository-relative file path.');
   if(isSensitiveSourcePath(path))throw err(403,'Credential files are not previewed.');
   const tree=await git(cwd,['--literal-pathspecs','ls-tree','-z',sha,'--',path],{signal,cap:8192});
@@ -212,9 +212,16 @@ async function importGit(meta,cwd,signal,progress){
   progress('Reading Git history and changed files…');
   return readHistory(cwd,meta.head,{signal,progress});
 }
+const pinnedAssets=new Map([
+  ['acorn.mjs', '76254fc76529713b4dfd2532972d17a991ffd9aafeebb1f977445b5506b9fb0b'],
+  ['dm-sans-ext.woff2', '2e245f4ea3cbc7cbc0db4e966f4b9b354eb5c4d0e9e5ac24f27331b99fad4cdb'],
+  ['dm-sans-latin.woff2', '69cbbfbf61f2ff14887e7454765bb8837b28678f6a4dd57f4246bae623c7e569'],
+  ['ranchers-ext.woff2', '07fa178b5aabd888a11a35780b0a55ca4c5b8c509244d40de9fb5d9c2de54e58'],
+  ['ranchers-latin.woff2', '32d496ad6d097112639d190245b34e5f6fc768d076ff22c3d723a8a114093000']
+]);
 const types=new Map([['html','text/html; charset=utf-8'],['js','text/javascript; charset=utf-8'],
   ['mjs','text/javascript; charset=utf-8'],['css','text/css; charset=utf-8'],['svg','image/svg+xml'],
-  ['png','image/png'],['webmanifest','application/manifest+json; charset=utf-8']]);
+  ['png','image/png'],['woff2','font/woff2'],['webmanifest','application/manifest+json; charset=utf-8']]);
 async function body(req,limit=4096){
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw err(415,'Send an application/json request.');
   const chunks=[];let size=0;
@@ -233,6 +240,8 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
   async function staticAsset(file){
     if(assets.has(file))return assets.get(file);
     const value=await readFile(join(root,file)).catch(()=>{throw err(404,'Asset not found.');});
+    const expected=pinnedAssets.get(file);
+    if(expected&&createHash('sha256').update(value).digest('hex')!==expected)throw err(503,'A bundled asset failed integrity verification.');
     const result={value,etag:'"'+createHash('sha256').update(value).digest('base64url')+'"'};
     assets.set(file,result);
     return result;
@@ -282,7 +291,7 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
         }
         const file=pathname==='/'?'index.html':pathname.slice(1);
         const type=types.get(file.split('.').at(-1));
-        if(!type||!/^[a-z0-9_-]+\.(?:html|js|mjs|css|svg|png|webmanifest)$/i.test(file))throw err(404,'Asset not found.');
+        if(!type||!/^[a-z0-9_-]+\.(?:html|js|mjs|css|svg|png|woff2|webmanifest)$/i.test(file))throw err(404,'Asset not found.');
         const {value,etag}=await staticAsset(file);
         if(file==='index.html'){
           const indexable=onPublic&&pathname==='/'&&!search;
@@ -298,7 +307,7 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
         }
         res.writeHead(200,{'Content-Type':type,'Content-Length':value.length});return res.end(value);
       }
-      if((onPublic&&!publicApi)||req.headers['sec-fetch-site']==='cross-site'||
+      if((onPublic&&!publicApi)||['cross-site','same-site'].includes(req.headers['sec-fetch-site'])||
         (req.headers.origin&&req.headers.origin!==applicationOrigin))
         throw err(403,onPublic&&!publicApi?'This public site is a preview. Run GitHub Visualizer locally to import repositories.':'Only same-origin API requests are allowed.');
       if(req.method==='GET'&&pathname==='/api/version')return json(200,{revision:process.env.VISUALIZER_REVISION||null});
@@ -367,7 +376,8 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
         if(req.headers.origin!==applicationOrigin)throw err(403,'Open the Visualizer to compare revisions.');
         if(diffReads>=2)throw err(429,'Comparison lookups are busy. Try again shortly.');
         const payload=await body(req), repo=repoKey(payload?.repo);
-        if(!cache.has(repo))throw err(404,'Import this public repository before comparing revisions.');
+        const entry=cache.get(repo);
+        if(!entry)throw err(404,'Import this public repository before comparing revisions.');
         const signal=AbortSignal.any([ctrl.signal,AbortSignal.timeout(17500)]);
         const options={lookup:comparisonLookup,signal};
         diffReads++;
@@ -377,7 +387,13 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
             const resolved=await readRepositoryDiff(repo,{base:comparison.base,head:comparison.head},options);
             comparison={...comparison,mergeBase:resolved.mergeBase};
           }
-          return json(200,await readRegressionInputs(repo,comparison,options));
+          const key=[comparison.base,comparison.head,comparison.mergeBase,comparison.publicHead].join(':');
+          entry.regressions??=new Map();
+          if(entry.regressions.get(key)?.until>Date.now())return json(200,entry.regressions.get(key).evidence);
+          const evidence=await readRegressionInputs(repo,comparison,options);
+          if(entry.regressions.size>=2)entry.regressions.delete(entry.regressions.keys().next().value);
+          if(!signal.aborted&&evidence.base.coverage.files&&evidence.head.coverage.files)entry.regressions.set(key,{evidence,until:Date.now()+120000});
+          return json(200,evidence);
         }finally{diffReads--;}
       }
       if(req.method==='POST'&&pathname==='/api/diff'){
