@@ -1,3 +1,8 @@
+import {platformLabels,platformIcons,renderPlatform} from './platform-panels.mjs';
+import {parseViewState,shareViewQuery} from './platform-models.mjs';
+import {saveOfflineReplay,loadOfflineReplay,listOfflineReplays,readOfflineFile,removeOfflineReplay} from './offline-store.mjs';
+import {createCommandPalette} from './command-palette.mjs';
+import {moduleOf,sampleAnalysisPaths as sampleOfflinePaths} from './bus-factor.mjs';
 import {parseRepositoryInput} from './repository-input.mjs';
 import {createRequestCache,retryDelay} from './request-cache.mjs';
 import {advancedLabels,advancedIcons,renderAdvanced} from './advanced-panels.mjs';
@@ -27,9 +32,9 @@ const dateFormat=new Intl.DateTimeFormat('en',{dateStyle:'medium',timeZone:'UTC'
 const shaOk=s=>typeof s==='string'&&/^[a-f\d]{40}$/i.test(s);
 const mark='<svg class="mark" aria-hidden="true" viewBox="0 0 16 16"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.22.49-2.69-1.07-2.69-1.07-.36-.92-.88-1.17-.88-1.17-.72-.49.06-.48.06-.48.8.06 1.22.82 1.22.82.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.67 7.67 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.31c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg>';
 $('info-logo').innerHTML=mark;
-const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels,...advancedLabels};
+const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels,...advancedLabels,...platformLabels};
 const icons={
-  ...workflowIcons,...advancedIcons,
+  ...workflowIcons,...advancedIcons,...platformIcons,
   files:'<path pathLength="1" class="file-outline" d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path pathLength="1" class="file-fold" d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path pathLength="1" class="file-back" d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/>',
   contributions:[0,1,2,1,3,4,0,2,4,1,3,2].map((level,i)=>'<rect width="4" height="4" rx=".8" x="'+(1+i%4*5.8)+'" y="'+(4+Math.floor(i/4)*6)+'" class="contribution-icon-level-'+level+'"/>').join(''),
   churn:'<path d="M3 4v16h18M7 14v3m4-8v8m4-5v5m4-10v10" stroke-linecap="round"/>',
@@ -42,6 +47,15 @@ const icons={
 const icon=key=>{const node=element('span','','menu-icon menu-icon-'+key);node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';if(key==='contributions')node.querySelectorAll('rect').forEach((rect,i)=>rect.style.setProperty('--step',i));return node;};
 let data, graph, mapMode='diagram', frame=0, selected='', view='menu', back='menu', query='', filtered=false, cap=80;
 let runtimeTrace;
+const assetSizes=createRequestCache({maxEntries:8,ttlMs:180000});
+let zoom=1, offlineMode=false, installPrompt, lastExportKind='architecture', diffPreset, overlayPaths=[];
+let shareFilters={}, pendingFilters={};
+const NO_DIFF_LINKS=[];let overlayLinks=NO_DIFF_LINKS;
+const shareDropdownKeys={'Commit window':'churn','Year':'year','Guide language':'locale','Filter signals':'signals',
+  'Inspect module':'deps','Simulate':'simulate','Size grouping':'scope','Cycle group':'cycle','Baseline commit':'baseline','License status':'license','Export view':'exportView','File format':'exportFormat'};
+const matchingFilters={files:['query','hide'],churn:['churn'],contributions:['year'],guide:['locale'],
+  debt:['signals'],dependencies:['deps'],impact:['simulate'],sizes:['scope'],cycles:['cycle'],drift:['baseline'],licenses:['license'],exports:['exportView','exportFormat'],diff:['dfBase','dfHead','dfPr']};
+
 const coverageReports=new Map(), riskReports=new Map();
 const EMPTY_MARKS=new Map(), replayMarks=new WeakMap();
 let advancedMarks=EMPTY_MARKS, replayDraw, cycleText='', cycleRevision=0;
@@ -89,7 +103,7 @@ async function fetchJson(url){
 async function ingest(route,repo,progress){
   let res;
   try{res=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repo}),signal:AbortSignal.timeout(100000)});}
-  catch{throw Error('Connection unavailable. Try again.');}
+  catch{throw Object.assign(Error('Connection unavailable. Try again.'),{network:true});}
   if(!res.ok||!res.body)throw requestError(await res.json().catch(()=>null),res,'Unable to import repository.');
   const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer='',result;
@@ -143,7 +157,9 @@ function displayMarks(){
 }
 function sync(focus=false){
   displayMarks();
-  const files=paths();if(selected&&!files.includes(selected))files.push(selected);
+  graph?.setZoom(zoom);graph?.setComparisonLinks(view==='diff'?overlayLinks:NO_DIFF_LINKS);
+  const files=paths();
+  if(view==='diff'&&overlayPaths.length){const present=new Set(files);for(const path of overlayPaths)if(!present.has(path)){present.add(path);files.push(path);}}if(selected&&!files.includes(selected))files.push(selected);
   if(mapMode==='diagram'){graph?.render({repo:data.meta.repo,paths:files,selected});if(focus&&selected)graph?.focus(selected);}
   else structure.render(mapMode,files,selected);
   $('timeline').value=String(frame);$('timeline').setAttribute('aria-valuetext','Commit '+(frame+1)+' of '+data.commits.length);
@@ -176,13 +192,74 @@ function move(i,focus=false,redraw=true){
   if(view==='replay'&&replayDraw)replayDraw(frame);
   else if(redraw&&view!=='menu')render(false);
 }
-function show(name){if(name==='menu'&&view!=='menu')returnControl=view==='source'?back:view;view=name;if(name!=='source')selected='';sync();render();}
+function show(name){
+  if(name==='menu'&&view!=='menu')returnControl=view==='source'?back:view;
+  if(name==='exports')lastExportKind=view==='dependencies'||view==='complexity'?view:'architecture';
+  if(name!=='diff'){overlayPaths=[];overlayLinks=NO_DIFF_LINKS;}
+  view=name;if(name!=='source')selected='';sync();render();
+}
+function focusModule(name){
+  stop();
+  const file=paths().find(path=>moduleOf(path)===name);
+  if(!file){notify('No file for this module in the selected snapshot.');return;}
+  if(mapMode==='tree')changeMap('diagram');
+  view='files';query=name==='(root)'?'':name+'/';cap=80;render();selected=file;sync(true);
+}
+function configureView(restored){
+  if(!restored)return;
+  zoom=restored.zoom;$('diagram-zoom').value=String(zoom);
+  shareFilters={...restored.filters};pendingFilters={...restored.filters};
+  query=shareFilters.query||'';filtered=shareFilters.hide==='1';
+  changeMap(restored.mode);
+  if(restored.panel==='diff'){
+    if(shareFilters.dfPr)diffPreset={pr:shareFilters.dfPr};
+    else if(shareFilters.dfBase&&shareFilters.dfHead)diffPreset={base:shareFilters.dfBase,head:shareFilters.dfHead};
+  }
+  if(restored.mode!=='tree'&&Object.hasOwn(labels,restored.panel)&&restored.panel!=='source')show(restored.panel);
+  if(restored.file&&paths().includes(restored.file))selectFile(restored.file);
+  else sync();
+}
+async function refreshSavedList(){
+  const area=$('saved-replays');if(!area)return;
+  try{
+    const rows=await listOfflineReplays();
+    area.replaceChildren();
+    area.hidden=!rows.length;
+    if(rows.length)area.append(element('h2','Saved offline replays'));
+    for(const item of rows)area.append(button('Open '+item.repo,()=>void openSaved(item.repo)));
+  }catch{area.hidden=true;}
+}
+async function openSaved(repo,restored){
+  try{
+    const record=await loadOfflineReplay(repo);
+    if(!record){showImportFailure('No saved replay for this repository. Connect to import it.');return;}
+    offlineMode=true;setup(record.snapshot,restored?.sha);
+    configureView(restored);
+    notify('Opened saved replay · '+record.fileCount+' source files available offline.');
+  }catch{showImportFailure('Offline storage is unavailable.');}
+}
+async function saveCurrentOffline(update=()=>{}){
+  if(!data||offlineMode)throw Error('Open an online replay before saving a new copy.');
+  const pinned=data,at=head().sha;
+  const source=paths(), set=sampleOfflinePaths(source,isSafeContextPath,24).selected;
+  let next=0,done=0;const docs=[];update(0,set.length);
+  await Promise.all(Array.from({length:Math.min(3,set.length)},async()=>{
+    while(data===pinned&&next<set.length){
+      const path=set[next++];try{docs.push(await exact(path,at));}catch{}
+      update(++done,set.length);
+    }
+  }));
+  if(data!==pinned)throw Error('Replay changed while saving. Try again.');
+  const saved=await saveOfflineReplay(pinned,{files:docs});void refreshSavedList();return saved.fileCount;
+}
+
 function selectFile(path){
-  stop();if(view!=='source')back=view;selected=path;view='source';sync(true);render();
+  if(view==='diff'&&!paths().includes(path)){notify('This path is not present at the selected imported commit.');return;}
+  stop();if(view!=='source')back=view;selected=path;view='source';overlayPaths=[];sync(true);render();
 }
 function changeMap(mode){
   const wasTree=mapMode==='tree';
-  mapMode=mode;$('graph').hidden=mode!=='diagram';$('structure').hidden=mode==='diagram';
+  mapMode=mode;$('diagram-zoom').disabled=mode!=='diagram';$('graph').hidden=mode!=='diagram';$('structure').hidden=mode==='diagram';
   $('info').classList.toggle('file-tree-detail',mode==='tree');
   $('info-overview').inert=mode==='tree';
   $('info-overview').setAttribute('aria-hidden',String(mode==='tree'));
@@ -194,6 +271,7 @@ function changeMap(mode){
   if(data)sync();
 }
 function setup(snapshot,pinned){
+  shareFilters={};pendingFilters={};overlayPaths=[];diffPreset=undefined;zoom=1;$('diagram-zoom').value='1';
   churnWindow='0';churnLimit=25;runtimeTrace=undefined;coverageReports.clear();riskReports.clear();cycleText='';cycleRevision++;
   data=hydrate(snapshot);frame=data.commits.length-1;selected='';view='menu';started=false;dateChoice='';year=undefined;
   if(shaOk(pinned)){const i=data.commits.findIndex(c=>c.sha===pinned);if(i>=0)frame=i;else notify('Shared commit is outside this replay window.');}
@@ -224,10 +302,11 @@ function restoreImportControl(){
     showImportFailure('GitHub retry window has passed. You can try again.');
   }
 }
-async function submit(raw,pinned){
+async function submit(raw,pinned,restored){
   if(activeImport)return;
   const input=parseRepositoryInput(raw);
   if(!input){showImportFailure('Enter owner/repository or an HTTPS URL on github.com.',true);$('repo').focus();return;}
+  if(!navigator.onLine){await openSaved(input.key,restored);return;}
   if(Date.now()<upstreamResumeAt){restoreImportControl();return;}
   activeImport=true;$('visualize').disabled=true;$('visualize').setAttribute('aria-busy','true');
   $('repo').hidden=true;$('progress').hidden=false;$('import-error').hidden=true;
@@ -235,8 +314,14 @@ async function submit(raw,pinned){
   const progress=text=>$('progress').replaceChildren(element('span',text));
   progress('Checking repository…');
   let failed=false;
-  try{setup(await ingest('/api/import',input.key,progress),pinned);}
-  catch(error){failed=true;showImportFailure(error.retryableAt?'GitHub is rate limiting requests.':error.message);}
+  try{const snapshot=await ingest('/api/import',input.key,progress);offlineMode=false;setup(snapshot,pinned);configureView(restored);}
+  catch(error){
+    if(error.network){
+      const stored=await loadOfflineReplay(input.key).catch(()=>null);
+      if(stored){await openSaved(input.key,restored);return;}
+    }
+    failed=true;showImportFailure(error.retryableAt?'GitHub is rate limiting requests.':error.message);
+  }
   finally{
     activeImport=false;$('repo').hidden=false;$('progress').hidden=true;
     $('visualize').removeAttribute('aria-busy');restoreImportControl();
@@ -245,16 +330,25 @@ async function submit(raw,pinned){
 }
 function exact(path,sha=head().sha){
   if(!path||!shaOk(sha))return Promise.reject(Error('An exact file snapshot is unavailable.'));
-  const key=new URLSearchParams({repo:data.meta.repo,path,sha}).toString();
+  const repo=data.meta.repo, savedOnly=offlineMode;
+  const key=new URLSearchParams({repo,path,sha}).toString();
   return snapshots.get(key,async()=>{
-    const file=await fetchJson('/api/source?'+key);
+    let file;
+    if(!savedOnly){
+      try{file=await fetchJson('/api/source?'+key);}catch(error){
+        file=await readOfflineFile(repo,sha,path).catch(()=>null);
+        if(!file)throw error;
+      }
+    }else file=await readOfflineFile(repo,sha,path);
+    if(!file)throw Error('This exact source file was not saved. Open the online replay to fetch it.');
     if(file.sha!==sha||file.path!==path||typeof file.content!=='string')throw Error('Could not verify this source snapshot.');
     return file;
   });
 }
 function render(focus=true){
   const root=$('panel');root.replaceChildren();const revision=++epoch;
-  advancedMarks=EMPTY_MARKS;replayDraw=undefined;displayMarks();
+  advancedMarks=EMPTY_MARKS;replayDraw=undefined;
+  if(view==='diff'&&overlayPaths.length){overlayPaths=[];overlayLinks=NO_DIFF_LINKS;sync();}else displayMarks();
   if(mapMode==='tree'){
     const detail=element('section','','tree-detail panel-view');
     const header=element('div','','tree-detail-nav');
@@ -272,19 +366,27 @@ function render(focus=true){
   }
   if(view==='menu'){
     const nav=element('nav','','menu');nav.setAttribute('aria-label','Repository information');
-    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour',...Object.keys(workflowLabels),...Object.keys(advancedLabels)]){
+    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour',...Object.keys(workflowLabels),...Object.keys(advancedLabels),...Object.keys(platformLabels)]){
       if(name==='drift')nav.append(element('h4','Workflow analytics','suite-menu-label'));
       if(name==='impact')nav.append(element('h4','Architecture & risk','suite-menu-label'));
+      if(name==='exports')nav.append(element('h4','Developer workspace','suite-menu-label'));
       const action=button('',()=>{
         if(name==='files')cap=80;
         if(name==='tour'){stop();tourStep=undefined;}
-        if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name)||Object.hasOwn(advancedLabels,name))stop();
+        if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name)||Object.hasOwn(advancedLabels,name)||Object.hasOwn(platformLabels,name))stop();
         show(name);
       });
       action.dataset.action=name;
       const arrow=element('span','›');arrow.setAttribute('aria-hidden','true');
       action.append(icon(name),element('span',labels[name]),arrow);nav.append(action);
-    }root.append(nav);
+    }root.append(nav);nav.addEventListener('keydown',event=>{
+      const targets=[...nav.querySelectorAll('button')], at=targets.indexOf(event.target);let next;
+      if(event.key==='ArrowDown')next=targets[at+1];
+      if(event.key==='ArrowUp')next=targets[at-1];
+      if(event.key==='Home')next=targets[0];
+      if(event.key==='End')next=targets.at(-1);
+      if(next){event.preventDefault();next.focus();}
+    });
     if(focus&&returnControl)nav.querySelector('[data-action="'+returnControl+'"]')?.focus({preventScroll:true});
     returnControl='';return;
   }
@@ -301,6 +403,32 @@ function render(focus=true){
   if(view==='bus')busPanel(page);
   if(view==='guide')guidePanel(page,revision);
   if(view==='tour')tourPanel(page,revision);
+  if(Object.hasOwn(platformLabels,view)){
+    const active=()=>epoch===revision, sha=head().sha, repo=data.meta.repo;
+    const current=paths();
+    const platformMark=rows=>{if(active()){advancedMarks=collectMarks(rows);displayMarks();}};
+    renderPlatform(view,page,{
+      element,button,dropdown,sharedDropdown:dropdown,active,all:current,
+      scan:(eligible,update)=>analyzeSources(current,eligible,active,update,sha),mark:platformMark,openSource:selectFile,
+      commit:head(),repo,exportKind:lastExportKind,selected,trace:runtimeTrace?.key===repo+'@'+sha?runtimeTrace.edges:[],
+      share:copyViewLink,focusModule,
+      getSizes:pinned=>assetSizes.get(repo+'@'+pinned,()=>fetchJson('/api/sizes?'+new URLSearchParams({repo,sha:pinned}))),
+      getDiff:async payload=>{
+        const response=await fetch('/api/diff',{method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({repo,...payload}),signal:AbortSignal.timeout(15000)});
+        const value=await response.json().catch(()=>null);
+        if(!response.ok||!value)throw requestError(value,response,'Comparison is unavailable.');
+        return value;
+      },
+      setOverlay:(rows,files,links=NO_DIFF_LINKS)=>{if(active()){overlayPaths=files;overlayLinks=links;platformMark(rows);sync();}},
+      rememberDiff:values=>{for(const key of ['dfPr','dfBase','dfHead'])delete shareFilters[key];Object.assign(shareFilters,values);},
+      diffPreset:view==='diff'?diffPreset:null,listOffline:listOfflineReplays,saveOffline:saveCurrentOffline,
+      removeSaved:async key=>{await removeOfflineReplay(key);await refreshSavedList();},openSaved,
+      install:async()=>{const prompt=installPrompt;if(prompt){installPrompt=undefined;await prompt.prompt();}},
+      canInstall:!!installPrompt
+    });
+    if(view==='diff')diffPreset=undefined;
+  }
   if(Object.hasOwn(advancedLabels,view)){
     const {repo}=data.meta, sha=head().sha, key=repo+'@'+sha;
     const active=()=>epoch===revision;
@@ -415,8 +543,19 @@ function sourcePanel(page,revision,showHistory=true){
 }
 function dropdown(label,opts,value,change,cls='calendar-label'){
   const wrapper=element('label',label+' ',cls),select=element('select','','glass');
-  for(const [id,name] of opts){const opt=element('option',name);opt.value=String(id);select.append(opt);}
-  select.value=String(value);select.onchange=()=>change(select.value);wrapper.append(select);return wrapper;
+  const key=shareDropdownKeys[label];
+  for(const [id,text] of opts){const option=element('option',text);option.value=String(id);select.append(option);}
+  select.value=String(value);
+  const apply=()=>{if(key)shareFilters[key]=select.value;change(select.value);};
+  select.onchange=apply;wrapper.append(select);
+  if(key&&Object.hasOwn(pendingFilters,key)){
+    const restore=pendingFilters[key];delete pendingFilters[key];
+    if([...select.options].some(option=>option.value===restore)&&select.value!==restore){
+      select.value=restore;queueMicrotask(()=>{if(select.isConnected)apply();});
+    }
+  }
+  if(key)shareFilters[key]=select.value;
+  return wrapper;
 }
 function churnPanel(page){
   let cache=churnCache.get(data.commits);
@@ -717,11 +856,16 @@ function clipboard(payload){
   }
   return Promise.resolve(payload).then(s=>navigator.clipboard.writeText(s));
 }
-$('share').onclick=async()=>{
-  const url=new URL(location.href);url.search=new URLSearchParams({repo:data.meta.repo,sha:head().sha});
-  try{await clipboard(url.href);$('share').classList.add('copied');setTimeout(()=>$('share').classList.remove('copied'),1300);notify('Share link copied.');}
+async function copyViewLink(){
+  const url=new URL(location.href);
+  const filters=Object.fromEntries((matchingFilters[view]??[]).map(key=>[key,shareFilters[key]]));
+  if(view==='files'){filters.query=query;filters.hide=filtered?'1':'0';}
+  url.search=shareViewQuery({repo:data.meta.repo,sha:head().sha,mode:mapMode,panel:view,zoom,file:selected,filters});
+  url.hash='';
+  try{await clipboard(url.href);$('share').classList.add('copied');setTimeout(()=>$('share').classList.remove('copied'),1300);notify('Shareable view link copied.');}
   catch{notify('Clipboard is unavailable. Use localhost or HTTPS.');}
-};
+}
+$('share').onclick=copyViewLink;
 $('copy-ai').onclick=async()=>{
   const sha=head().sha;if(!shaOk(sha))return;
   const all=paths().filter(isSafeContextPath), meta=guideMeta();
@@ -738,12 +882,12 @@ $('panel').addEventListener('keydown',event=>{
     event.target.closest('input,textarea,select,[contenteditable]'))return;
   event.preventDefault();show(view==='source'?back:'menu');
 });
-$('home').onclick=()=>{stop();cycleRevision++;snapshots.clear();recent.clear();coverageReports.clear();riskReports.clear();clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();};
+$('home').onclick=()=>{stop();cycleRevision++;snapshots.clear();recent.clear();coverageReports.clear();riskReports.clear();assetSizes.clear();offlineMode=false;clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();void refreshSavedList();};
 $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
   if(timer){stop();render(false);return;}
-  if(['tour','dependencies','complexity','bus'].includes(view)||Object.hasOwn(workflowLabels,view)||(Object.hasOwn(advancedLabels,view)&&view!=='replay'))show('menu');
+  if(['tour','dependencies','complexity','bus'].includes(view)||Object.hasOwn(workflowLabels,view)||(Object.hasOwn(advancedLabels,view)&&view!=='replay')||Object.hasOwn(platformLabels,view))show('menu');
   started=true;if(frame===data.commits.length-1)move(0,false,false);
   $('play').textContent='Pause';sync();
   timer=setInterval(()=>{
@@ -752,7 +896,7 @@ $('play').onclick=()=>{
   },220);
 };
 setInterval(async()=>{
-  if(!data||refreshing||timer||document.hidden||Date.now()<upstreamResumeAt)return;
+  if(!data||offlineMode||!navigator.onLine||refreshing||timer||document.hidden||Date.now()<upstreamResumeAt)return;
   const current=data;
   refreshing=true;
   try{
@@ -818,5 +962,33 @@ async function checkAppVersion(){
 }
 void checkAppVersion();
 setInterval(checkAppVersion,3000);
-const params=new URLSearchParams(location.search);
-if(params.has('repo')){$('repo').value=params.get('repo');void submit($('repo').value,params.get('sha'));}
+$('diagram-zoom').onchange=event=>{zoom=Number(event.target.value);sync(true);};
+window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).catch(()=>{});
+const palette=createCommandPalette({
+  isEnabled:()=>!!data,
+  onError:()=>notify('That destination could not be opened.'),
+  getActions:({update,signal})=>{
+    if(!data)return [];
+    const current=data, livePaths=paths();
+    const actions=[
+      ...['diagram','flow','tree'].map(mode=>({label:{diagram:'Diagram',flow:'Flowchart',tree:'File Tree'}[mode],group:'Views',run:()=>changeMap(mode)})),
+      ...Object.entries({...workflowLabels,...advancedLabels,...platformLabels}).map(([name,label])=>({label,group:'Views',run:()=>{if(mapMode==='tree')changeMap('diagram');show(name);}})),
+      ...[...new Set(livePaths.map(moduleOf).filter(Boolean))].map(name=>({label:name,group:'Modules',run:()=>focusModule(name)})),
+      ...livePaths.map(path=>({label:path,group:'Files',run:()=>selectFile(path)})),
+      ...data.commits.map((commit,i)=>({label:commit.sha.slice(0,8),group:'Commits',description:day(commit)+' · '+author(commit),keywords:commit.sha,
+        run:()=>{stop();move(i);$('timeline').focus();}})),
+    ];
+    if(!offlineMode)void fetchJson('/api/branches?'+new URLSearchParams({repo:current.meta.repo})).then(result=>{
+      if(signal.aborted||data!==current)return;
+      update(actions.concat((result.branches??[]).map(branch=>({label:branch.name,group:'Branches',
+        description:'Compare against '+result.defaultBranch,run:()=>{if(mapMode==='tree')changeMap('diagram');
+          diffPreset={base:result.defaultBranch,head:branch.name};show('diff');}}))));
+    }).catch(()=>{});
+    return actions;
+  }
+});
+$('palette-launch').onclick=()=>palette.open();
+void refreshSavedList();
+const initialView=parseViewState(location.search);
+if(initialView.repo){$('repo').value=initialView.repo;void submit(initialView.repo,initialView.sha,initialView);}
