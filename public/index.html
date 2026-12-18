@@ -4,8 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light">
-<meta name="description" content="Replay a public GitHub repository, one commit at a time.">
-<title>GitHub Visualizer</title>
+<meta name="description" content="Visualize public GitHub repositories with interactive file maps, commit replay, dependency analysis, and code health signals.">
+<meta name="theme-color" content="#104f7c">
+<meta name="robots" content="noindex, nofollow">
+<!-- public-site-metadata -->
+<title>GitHub Visualizer | Explore Repository Architecture</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
+<link rel="apple-touch-icon" href="/app-icon-192.png">
+<link rel="manifest" href="/site.webmanifest">
 <link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/liquid-glass.css">
 <link rel="stylesheet" href="/cloud-photo.css">
@@ -13,26 +19,29 @@
 <script type="module" src="/app.mjs"></script>
 </head>
 <body>
-<section class="landing" id="landing">
+<main class="landing" id="landing" aria-labelledby="landing-heading">
 <div class="skyline" aria-hidden="true"></div>
 <div class="hero">
-<h1>See a repository come to life.</h1>
+<h1 id="landing-heading">See a repository come to life.</h1>
 <p>Turn any public GitHub repository into a map you can replay, one commit at a time.</p>
-<form id="load-form" class="capsule">
+<form id="load-form" class="capsule" aria-label="Visualize a public GitHub repository">
 <label class="sr" for="repo">Public GitHub repository</label>
-<div class="capsule-entry"><input required id="repo" placeholder="Paste a public repository" spellcheck="false" autocomplete="off"><span id="progress" role="status" hidden></span></div>
-<button id="visualize">Visualize</button>
+<p class="sr" id="repo-hint">Paste a public GitHub repository URL or enter owner/repository.</p>
+<div class="capsule-entry"><input required id="repo" name="repo" placeholder="Paste a public repository" spellcheck="false" autocomplete="off" autocapitalize="off" inputmode="url" enterkeyhint="go" maxlength="256" aria-describedby="repo-hint"><span id="progress" role="status" hidden></span></div>
+<button id="visualize" type="submit">Visualize</button>
 </form>
 <p id="import-error" class="error" role="alert" hidden></p>
+<noscript><p>Enable JavaScript to import and explore a repository.</p></noscript>
 </div>
-</section>
-<main class="workspace" id="workspace" hidden>
+</main>
+<main class="workspace" id="workspace" aria-label="Repository workspace" hidden>
 <header class="top">
+<a class="skip-link" href="#visualization">Skip to visualization</a>
 <button class="brand" id="home" aria-label="GitHub Visualizer home">GIT VISUALIZER</button>
 <div class="actions"><button class="glass share" id="share"><span>Copy share link</span><svg class="share-link-icon" aria-hidden="true" focusable="false" viewBox="0 -960 960 960"><path fill="currentColor" d="M318-120q-82 0-140-58t-58-140q0-40 15-76t43-64l134-133 56 56-134 134q-17 17-25.5 38.5T200-318q0 49 34.5 83.5T318-200q23 0 45-8.5t39-25.5l133-134 57 57-134 133q-28 28-64 43t-76 15Zm79-220-57-57 223-223 57 57-223 223Zm251-28-56-57 134-133q17-17 25-38t8-44q0-50-34-85t-84-35q-23 0-44.5 8.5T558-726L425-592l-57-56 134-134q28-28 64-43t76-15q82 0 139.5 58T839-641q0 39-14.5 75T782-502L648-368Z"/></svg></button><button id="copy-ai" class="glass share"><span>Copy for AI</span><svg class="share-link-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M8 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 3h6v5H9zM8 12h8M8 16h6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
 </header>
 <p id="notice" class="notice" role="status" hidden></p>
-<div class="columns"><section class="map-stage" aria-label="Repository visualization">
+<div class="columns"><section class="map-stage" id="visualization" tabindex="-1" aria-label="Repository visualization">
 <div id="map-modes" class="map-modes" role="group" aria-label="Visualization view">
 <button type="button" class="glass" data-mode="diagram" aria-pressed="true">Diagram</button>
 <button type="button" class="glass" data-mode="flow" aria-pressed="false">Flowchart</button>
@@ -46,7 +55,7 @@
 <div id="panel"></div>
 </aside></div>
 <footer class="controls">
-<button class="glass" id="play">Play</button><label class="sr" for="timeline">Replay position</label><input id="timeline" type="range" min="0" value="0">
+<button class="glass" id="play" type="button">Play</button><label class="sr" for="timeline">Replay position</label><input id="timeline" type="range" min="0" value="0">
 <label class="sr" for="speed">Playback speed</label><select class="glass" id="speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
 <span id="play-meta" hidden></span>
 </footer>
