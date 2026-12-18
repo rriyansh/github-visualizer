@@ -3,6 +3,7 @@ const MARKER = '[REDACTED]';
 const MAX_TEXT = 1024 * 1024;
 const hostedTokens = [
   /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g,
+  /(?<=\bBearer[ \t]{1,8})[A-Za-z0-9._~+\/-]{18,}={0,2}/gi,
   /\b(?:gh[pousr]_[A-Za-z0-9]{30,255}|github_pat_[A-Za-z0-9_]{30,255})\b/g,
   /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g,
   /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----|$)/g,
@@ -14,7 +15,7 @@ export function isSensitiveSourcePath(path) {
   const name = typeof path === 'string' ? path.split('/').at(-1)?.toLowerCase() : '';
   return !!name && (/^\.env(?:\.|$)/.test(name)
     || /^(?:\.npmrc|\.pypirc|\.netrc|id_(?:rsa|dsa|ecdsa|ed25519))$/.test(name)
-    || /\.(?:key|p12|pfx)$/.test(name));
+    || /\.(?:pem|key|p12|pfx|jks)$/.test(name));
 }
 
 /** @param {string} text @returns {{text: string, redactions: number}} */
