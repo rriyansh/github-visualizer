@@ -55,3 +55,43 @@ cyclomatic-complexity measurement.
 Each source view reads at most 60 eligible files, sampled across modules, with
 the existing 256 KiB server preview limit. Common generated and dependency
 folders are excluded. No source text or trace is sent to a third-party service.
+
+## Architecture drift and circular dependencies
+
+Drift compares the inferred directions between top-level modules (or common
+monorepo package folders) at a baseline and the selected replay commit. It
+reports newly mapped and missing links, plus changes in how many file links
+support a module relationship. With partial scans, missing links are not
+confirmed removals. Runtime trace imports are excluded from baseline diffs.
+
+Circular dependencies show strongly connected groups of mapped files and the
+actual directed edges inside each group. Large groups draw at most 14 nodes
+and list the other files and links. Observed-only links are drawn dashed.
+
+## Dead code review
+
+Reachability uses only mapped imports and any attached runtime trace. Enter
+one snapshot-relative entry path per line to override the suggested entry
+files. Files disconnected from these roots are review candidates only:
+runtime loading, unsupported syntax, external consumers and hidden entrypoints
+can make a candidate live. Nothing is removed or executed.
+
+## Branches and test coverage
+
+Branches are live public GitHub refs, separate from the selected default-branch
+replay commit. The panel lists up to 32 refs and compares up to eight distinct
+non-default heads. Ahead/behind and merge base are shown only for verified
+comparisons; unknown results are not equivalent to up-to-date.
+
+Coverage reads local LCOV or Istanbul JSON line counts (4 MiB max). An optional
+checkout root constrains absolute paths. The report is stored only for the
+browser session and tied to the selected SHA for display; the app cannot
+verify which revision produced it. Unknown coverage is never rendered as 0%.
+
+## Tech debt priorities
+
+The hub adds three points each for high complexity and a mapped cycle, two
+each for at least three touches in the latest 90 days of replay or measured
+line coverage below 60%, and one each for unreachable review candidates or a
+module factor of one supported by at least five touches. This is a transparent
+triage order, not an estimate of remediation time or an exhaustive audit.
