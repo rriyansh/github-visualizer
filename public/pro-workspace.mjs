@@ -1,3 +1,4 @@
+import {redactSecrets} from './secret-redaction.mjs';
 /** Portable, local-only workspace annotations and static repository reports. */
 const VERSION=1, MAX_JSON=120*1024, MAX_NOTES=64, MAX_TEXT=900, MAX_SCOPES=8;
 const STORE_KEY='github-visualizer:pro-workspaces:v1';
@@ -18,7 +19,7 @@ function safePath(path){
     path.split('/').every(part=>part&&part!=='.'&&part!=='..')&&!SENSITIVE.test(path);
 }
 function redact(note){
-  return note
+  return redactSecrets(note).text
     .replace(/-----BEGIN [^\n]{0,32}PRIVATE KEY-----[\s\S]*?(?:-----END [^\n]{0,32}PRIVATE KEY-----|$)/gi,'[redacted private key]')
     .replace(/(?:gh[pousr]_|github_pat_|xox[baprs]-|sk-(?:proj-|live-|test-)?|AIza)[A-Za-z0-9_-]{15,}|(?:AKIA|ASIA)[A-Z0-9]{16}/g,'[redacted credential]')
     .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]{8,}={0,2}/gi,'Bearer [redacted]')
