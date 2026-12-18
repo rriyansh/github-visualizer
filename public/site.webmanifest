@@ -1,0 +1,17 @@
+{
+  "id": "/",
+  "name": "GitHub Visualizer",
+  "short_name": "Git Visualizer",
+  "description": "Explore public GitHub repositories with interactive architecture maps and commit replay.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#104f7c",
+  "background_color": "#104f7c",
+  "categories": ["developer", "productivity"],
+  "icons": [
+    { "src": "/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
