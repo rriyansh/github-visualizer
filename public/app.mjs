@@ -1,5 +1,6 @@
 import {platformLabels,platformIcons,renderPlatform} from './platform-panels.mjs';
 import {proLabels,proIcons,renderPro,annotationMarks} from './pro-panels.mjs';
+import {analyzeInWorker} from './pro-worker-client.mjs';
 import {parseViewState,shareViewQuery} from './platform-models.mjs';
 import {saveOfflineReplay,loadOfflineReplay,listOfflineReplays,readOfflineFile,removeOfflineReplay} from './offline-store.mjs';
 import {createCommandPalette} from './command-palette.mjs';
@@ -700,9 +701,14 @@ function dependencyPanel(page,revision){
       if(active()&&serial===selectionSerial)feedback.textContent=err instanceof SyntaxError?'Invalid JSON trace.':err.message;
     }
   };
-  function draw(){
+  let workerRevision=0;
+  async function draw(){
     if(!snapshot||!active())return;
-    const report=analyzeDependencies(all,snapshot.sources,traced());
+    const sequence=++workerRevision;
+    let report;
+    try{report=await analyzeInWorker('dependencies',{paths:all,sources:snapshot.sources,observed:traced()});}
+    catch{if(active()&&sequence===workerRevision)progress.textContent='The dependency worker could not finish this sample.';return;}
+    if(!active()||sequence!==workerRevision)return;
     output.replaceChildren();
     const nodes=report.nodes.filter(node=>node.incoming||node.outgoing);
     const detail=element('div','','analysis-card');
@@ -784,9 +790,10 @@ function complexityPanel(page,revision){
     const sample=element('li',label);sample.dataset.band=band;legend.append(sample);
   }
   page.append(legend);
-  analyzeSources(all,complexitySource,active,update).then(result=>{
+  analyzeSources(all,complexitySource,active,update).then(async result=>{
     if(!active())return;
-    const scored=result.sources.map(({path,content})=>({path,...analyzeComplexity(path,content)}));
+    const scored=await analyzeInWorker('complexity',{paths:all,sources:result.sources});
+    if(!active())return;
     const rows=scored.filter(file=>file.status==='analyzed'&&file.functionCount>0)
       .sort((a,b)=>b.score-a.score||b.longestFunction-a.longestFunction||a.path.localeCompare(b.path,'en'));
     progress.textContent=scanCoverage(result)+' Scored '+rows.length+' files with recognized functions.';
