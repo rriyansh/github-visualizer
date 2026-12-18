@@ -1,3 +1,4 @@
+import {workflowLabels,workflowIcons,renderWorkflow} from './workflow-panels.mjs';
 import {createGraph} from './responsive-diagram.mjs';
 import {createStructure} from './structure.mjs';
 import {createViewDock} from './view-dock.mjs';
@@ -22,8 +23,9 @@ const shaOk=s=>typeof s==='string'&&/^[a-f\d]{40}$/i.test(s);
 const repoInput=/^(?:https:\/\/(?:www\.)?github\.com\/)?([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
 const mark='<svg class="mark" aria-hidden="true" viewBox="0 0 16 16"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.22.49-2.69-1.07-2.69-1.07-.36-.92-.88-1.17-.88-1.17-.72-.49.06-.48.06-.48.8.06 1.22.82 1.22.82.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.67 7.67 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.31c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg>';
 $('info-logo').innerHTML=mark;
-const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code'};
+const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels};
 const icons={
+  ...workflowIcons,
   files:'<path pathLength="1" class="file-outline" d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path pathLength="1" class="file-fold" d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path pathLength="1" class="file-back" d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/>',
   contributions:[0,1,2,1,3,4,0,2,4,1,3,2].map((level,i)=>'<rect width="4" height="4" rx=".8" x="'+(1+i%4*5.8)+'" y="'+(4+Math.floor(i/4)*6)+'" class="contribution-icon-level-'+level+'" style="--step:'+i+'"/>').join(''),
   churn:'<path d="M3 4v16h18M7 14v3m4-8v8m4-5v5m4-10v10" stroke-linecap="round"/>',
@@ -36,6 +38,7 @@ const icons={
 const icon=key=>{const node=element('span','','menu-icon menu-icon-'+key);node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';return node;};
 let data, graph, mapMode='diagram', frame=0, selected='', view='menu', back='menu', query='', filtered=false, cap=80;
 let runtimeTrace;
+const coverageReports=new Map();
 let tourStep, churnWindow='0', churnLimit=25;
 const churnCache=new WeakMap();
 let dateChoice='', year, locale='en', started=false, timer, noticeTimer, activeImport=false, refreshing=false, epoch=0;
@@ -94,11 +97,11 @@ function hydrate(snapshot){
   snapshots.clear(); portraits.clear(); portraitRequested=''; clearTimeout(portraitTimer);
   return {...snapshot,history};
 }
-function paths(){
+function paths(at=frame){
   const output=[];
   for(const [path,items] of data.history){
     let lo=0,hi=items.length;
-    while(lo<hi){const m=(lo+hi)>>>1;if(items[m].i<=frame)lo=m+1;else hi=m;}
+    while(lo<hi){const m=(lo+hi)>>>1;if(items[m].i<=at)lo=m+1;else hi=m;}
     if(lo&&items[lo-1].change.status!=='D')output.push(path);
   }
   return output.sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));
@@ -154,7 +157,7 @@ function changeMap(mode){
   if(data)sync();
 }
 function setup(snapshot,pinned){
-  churnWindow='0';churnLimit=25;runtimeTrace=undefined;
+  churnWindow='0';churnLimit=25;runtimeTrace=undefined;coverageReports.clear();
   data=hydrate(snapshot);frame=data.commits.length-1;selected='';view='menu';started=false;dateChoice='';year=undefined;
   if(shaOk(pinned)){const i=data.commits.findIndex(c=>c.sha===pinned);if(i>=0)frame=i;else notify('Shared commit is outside this replay window.');}
   $('workspace').hidden=false;$('landing').hidden=true;$('timeline').max=String(data.commits.length-1);
@@ -210,11 +213,12 @@ function render(focus=true){
   }
   if(view==='menu'){
     const nav=element('nav','','menu');nav.setAttribute('aria-label','Repository information');
-    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour']){
+    for(const name of ['files','contributions','churn','dependencies','complexity','bus','guide','tour',...Object.keys(workflowLabels)]){
+      if(name==='drift')nav.append(element('h4','Workflow analytics','suite-menu-label'));
       const action=button('',()=>{
         if(name==='files')cap=80;
         if(name==='tour'){stop();tourStep=undefined;}
-        if(['dependencies','complexity','bus'].includes(name))stop();
+        if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name))stop();
         show(name);
       });
       action.append(icon(name),element('span',labels[name]),element('span','›'));nav.append(action);
@@ -233,6 +237,23 @@ function render(focus=true){
   if(view==='bus')busPanel(page);
   if(view==='guide')guidePanel(page,revision);
   if(view==='tour')tourPanel(page,revision);
+  if(Object.hasOwn(workflowLabels,view)){
+    const {repo}=data.meta, sha=head().sha, key=repo+'@'+sha;
+    const active=()=>epoch===revision;
+    renderWorkflow(view,page,{
+      element,button,dropdown,active,commits:data.commits,frame,pathsAt:paths,
+      scan:(at,eligible,update,still=active)=>analyzeSources(paths(at),eligible,()=>active()&&still(),update,data.commits[at].sha),
+      fetchJson,openSource:selectFile,repo,repoUrl:repoUrl(),statusText:scanCoverage,truncated:data.truncated,
+      trace:runtimeTrace?.key===key?runtimeTrace.edges:[],
+      getCoverage:pinned=>coverageReports.get(repo+'@'+pinned),
+      setCoverage:(pinned,value)=>{
+        const scope=repo+'@'+pinned;
+        coverageReports.delete(scope);
+        if(value)coverageReports.set(scope,value);
+        if(coverageReports.size>5)coverageReports.delete(coverageReports.keys().next().value);
+      }
+    });
+  }
 }
 function filesPanel(page){
   const search=element('input','','search');search.type='search';search.placeholder='Find a file';search.setAttribute('aria-label','Find a file');search.value=query;
@@ -355,11 +376,10 @@ function churnPanel(page){
 }
 const complexitySource=path=>!/\.d\.(?:ts|mts|cts)$/i.test(path)&&/\.(?:[cm]?[jt]s|pyw?)$/i.test(path);
 
-async function analyzeSources(all, eligible, active, update){
+async function analyzeSources(all, eligible, active, update, sha=head().sha){
   const {selected,eligibleCount}=sampleAnalysisPaths(all,eligible);
   const sources=new Array(selected.length);
   let next=0, done=0, unavailable=0;
-  const sha=head().sha;
   update(0,selected.length,eligibleCount);
   async function worker(){
     while(active()&&next<selected.length){
@@ -631,7 +651,7 @@ $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
   if(timer){stop();render(false);return;}
-  if(['tour','dependencies','complexity','bus'].includes(view))show('menu');
+  if(['tour','dependencies','complexity','bus'].includes(view)||Object.hasOwn(workflowLabels,view))show('menu');
   started=true;if(frame===data.commits.length-1)move(0,false,false);
   $('play').textContent='Pause';sync();
   timer=setInterval(()=>{
