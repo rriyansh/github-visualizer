@@ -95,3 +95,48 @@ each for at least three touches in the latest 90 days of replay or measured
 line coverage below 60%, and one each for unreachable review candidates or a
 module factor of one supported by at least five touches. This is a transparent
 triage order, not an estimate of remediation time or an exhaustive audit.
+
+## Impact, environment and configuration
+
+Impact walks incoming import links from the selected file or module. The
+distance is the shortest mapped consumer path; observed runtime links are an
+optional input, not inferred execution. Both change and removal are read-only
+simulations. The removal view highlights direct imports that would lose a
+target, not guaranteed runtime failures.
+
+The configuration mapper inventories known paths from the snapshot and reports
+literal environment names used by scanned JS, TS and Python files. It maps
+recognized resource reads and static imports, but not dynamic configuration.
+It does not open dotenv files or extract their values. Selecting an entry
+highlights known consumers using the existing architecture diagram.
+
+## Security advisories and version freshness
+
+The opt-in advisory action sends up to 60 exact npm or PyPI package/version
+tuples to the [OSV batch API](https://google.github.io/osv.dev/post-v1-querybatch/).
+If selected, up to 16 npm names are also checked against the public npm
+registry’s [latest dist-tag](https://docs.npmjs.com/cli/dist-tag/). No source,
+repo URLs, local paths, or credentials are sent. Unavailable or capped
+results are labeled; no finding is not proof of safety, and a newer release
+does not imply a vulnerability. The app does not install or upgrade packages.
+
+Supported inputs include npm manifests and lockfiles and exact Python
+requirements pins. Unresolved ranges, non-registry dependencies and
+unsupported manifests are not submitted. The model maps findings through
+the evidence available for the selected commit; graph highlighting does not
+attribute unscanned transitive usage to individual functions.
+
+## Architecture replay and import-cycle alerts
+
+The existing timeline and replay engine show module touches and highlight
+added or modified paths. The architecture replay panel keeps deleted paths in
+a separate list instead of drawing nonexistent nodes.
+
+After the visible, idle browser detects a new GitHub tip, the app compares
+static imports at the old and new tips. GitHub polling and cache/rate limits
+can delay remote alerts; this is not a push webhook. The automatic comparison
+reads up to 24 eligible files on each side, skips incomparable scans, and
+never treats incomplete evidence as a new cycle. The local draft checker
+compares immediately on typing (with a short debounce). On browsers with a
+compatible file picker, a user-selected local copy is checked every 1.5 seconds
+while its panel stays open. Neither mode saves or executes imported code.
