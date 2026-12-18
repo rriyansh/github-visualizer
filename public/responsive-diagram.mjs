@@ -36,7 +36,7 @@ export function createGraph(container,{onSelect}={}){
   const behavior=()=>reduced()?'instant':'smooth';
   const nodes=new Map(), groupElements=new Map();
   let marks=new Map();
-  let repo,source,selected='',plan,count=0,width=0,height=0,queued=0;
+  let repo,source,selected='',plan,count=0,width=0,height=0,queued=0,scale=1,measuredWidth=0,measuredHeight=0;
   function register(node,element){
     if(!nodes.has(node.path))nodes.set(node.path,element);
     if(selected&&node.path===selected)element.setAttribute('aria-current','true');
@@ -60,8 +60,13 @@ export function createGraph(container,{onSelect}={}){
     const image=svg('svg');image.setAttribute('viewBox',view);image.setAttribute('preserveAspectRatio','none');image.setAttribute('aria-hidden','true');
     image.classList.add('fitted-arrows');return image;
   }
-  function path(image,value){
-    const line=svg('path');line.setAttribute('d',value);line.setAttribute('vector-effect','non-scaling-stroke');image.append(line);
+  function path(image,value,nodePath){
+    const line=svg('path');line.setAttribute('d',value);line.setAttribute('vector-effect','non-scaling-stroke');line.dataset.edgePath=nodePath;setEdgeMark(line);image.append(line);
+  }
+  function setEdgeMark(edge){
+    const kind=marks.get(edge.dataset.edgePath);
+    if(['added','modified','removed'].includes(kind))edge.dataset.edgeInsight=kind;
+    else delete edge.dataset.edgeInsight;
   }
   function down(image,x,y,width=18){image.append(arrowGlyph(doc,{x,y,width}));}
   function paintCompact(){
@@ -76,7 +81,7 @@ export function createGraph(container,{onSelect}={}){
     for(const row of plan.tree.rows)for(const node of row){
       if(!node.parent)continue;
       const x=nx(node),tip=ny(node)-24,px=nx(node.parent),py=ny(node.parent)+24;
-      path(image,connectorPath(px,py,x,tip-12));down(image,x,tip);
+      path(image,connectorPath(px,py,x,tip-12),node.path);down(image,x,tip);
     }
     stage.append(image);
     for(const row of plan.tree.rows)for(const node of row){
@@ -103,7 +108,7 @@ export function createGraph(container,{onSelect}={}){
       const xScale=1000/Math.max(1,Math.min(width-12,1088)-8);
       children.forEach((node,index)=>{
         const x=(index+.5)*1000/children.length;
-        path(arrows,connectorPath(500,5,x,32,8*xScale));down(arrows,x,44,18*xScale);
+        path(arrows,connectorPath(500,5,x,32,8*xScale),node.path);down(arrows,x,44,18*xScale);
         row.append(button(node));
       });
       section.append(arrows,row);
@@ -142,17 +147,40 @@ export function createGraph(container,{onSelect}={}){
     const w=viewport.clientWidth,h=viewport.clientHeight;
     if(!repo||w<1||h<1)return;
     const keep=viewport.scrollTop;
-    width=w;height=h;plan=planDiagram(repo,source,width,Math.max(1,height-52));nodes.clear();groupElements.clear();body.replaceChildren();count=0;
+    measuredWidth=w;measuredHeight=h;width=Math.max(1,w/scale);height=h/scale;body.style.zoom=scale;plan=planDiagram(repo,source,width,Math.max(1,height-52));nodes.clear();groupElements.clear();body.replaceChildren();count=0;
     if(plan.compact)paintCompact();else if(plan.groups.length)append();else{body.append(button(plan.tree.root,true));more.hidden=true;}
     viewport.scrollTop=resetView?0:keep;
   }
   const resize=new doc.defaultView.ResizeObserver(()=>{
     if(queued)return;
     queued=doc.defaultView.requestAnimationFrame(()=>{
-      queued=0;if(viewport.clientWidth!==width||viewport.clientHeight!==height)redraw();
+      queued=0;if(viewport.clientWidth!==measuredWidth||viewport.clientHeight!==measuredHeight)redraw();
     });
   });
   resize.observe(viewport);
+  body.addEventListener('keydown',event=>{
+    const current=event.target.closest('button[data-path]');
+    if(!current||!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    const items=[...body.querySelectorAll('button[data-path]')];
+    let next;
+    if(event.key==='Home')next=items[0];
+    else if(event.key==='End')next=items.at(-1);
+    else{
+      const start=current.getBoundingClientRect(), horizontal=/Left|Right/.test(event.key);
+      const sign=/Left|Up/.test(event.key)?-1:1;
+      let score=Infinity;
+      for(const item of items){
+        if(item===current)continue;
+        const box=item.getBoundingClientRect(),dx=(box.left+box.right-start.left-start.right)/2,
+          dy=(box.top+box.bottom-start.top-start.bottom)/2;
+        const advance=(horizontal?dx:dy)*sign, cross=Math.abs(horizontal?dy:dx);
+        if(advance<=3)continue;
+        const cost=advance+cross*2;
+        if(cost<score){score=cost;next=item;}
+      }
+    }
+    if(next){event.preventDefault();next.focus();}
+  });
   let signature='';
   return {
     render({repo:nextRepo,paths,selected:next}={}){
@@ -165,11 +193,13 @@ export function createGraph(container,{onSelect}={}){
       if(selected)nodes.get(selected)?.setAttribute('aria-current','true');
     },
     focus,
+    setZoom(value){if(value!==scale){scale=value;redraw();}},
     setInsights(next){
       if(next===marks)return;
       marks=next;
       for(const element of body.querySelectorAll('[data-insight-path]'))
         decorateInsight(element,marks.get(element.dataset.insightPath));
+      for(const edge of body.querySelectorAll('[data-edge-path]'))setEdgeMark(edge);
     },
     destroy(){observer.disconnect();resize.disconnect();if(queued)doc.defaultView.cancelAnimationFrame(queued);viewport.remove();reset.remove();}
   };
