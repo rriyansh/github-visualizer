@@ -39,6 +39,16 @@ In the **Information** panel:
 
 See [analytics methodology and limits](docs/analytics.md) for what each view can and cannot establish.
 
+## Architecture & risk
+
+- **Impact analysis:** simulate changing or removing a file or module and trace direct and transitive consumers on the map.
+- **Environment & configuration:** see variable names, config paths and their known source consumers without opening dotenv files.
+- **Dependency advisories:** opt in to check resolved npm and pinned Python versions against OSV, with optional npm latest-tag comparison and findings highlighted on the diagram.
+- **Architecture replay:** scrub history with per-commit module totals and added or changed nodes highlighted. Removed paths remain listed.
+- **Import cycle alerts:** compare drafts instantly, watch a local copy in browsers that support the file picker, or check for new mapped cycles when GitHub refreshes the default branch.
+
+See [analysis scope and limitations](docs/analytics.md).
+
 ## How it works
 
 Node.js serves the browser app on loopback. The server resolves a public GitHub repository, fetches Git objects for its exact default-branch head into a temporary bare Git database, and streams import progress. It never checks out or runs repository code. History is capped at 200 first-parent commits; this view excludes commits only reachable through merge side parents. Large repositories are rejected above the 128 MiB budget, and text previews are capped at 256 KiB. Temporary repositories expire automatically. Share links contain the repository and SHA; the receiving user still needs to run the app and import the repository.
