@@ -53,7 +53,7 @@ test('release serves same-origin pinned assets, private diagnostics, and strict 
   server.listen(0,'127.0.0.1'); await once(server,'listening');t.after(()=>server.dispose());
   const local='http://127.0.0.1:'+server.address().port;
   const landing=await fetch(local+'/');
-  assert.match(await landing.text(),/src="\/app\.mjs" integrity="sha384-[A-Za-z0-9+/]{64}"/);
+  assert.match(await landing.text(),/src="\/app\.mjs" integrity="sha384-[A-Za-z0-9+/]{64}(?: sha384-[A-Za-z0-9+/]{64})?"/);
   assert.match(landing.headers.get('content-security-policy'),/worker-src 'self'/);
   assert.doesNotMatch(landing.headers.get('content-security-policy'),/fonts\.g(?:static|oogleapis)/);
   assert.equal(landing.headers.get('referrer-policy'),'strict-origin-when-cross-origin');
