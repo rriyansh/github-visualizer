@@ -1,0 +1,31 @@
+/* Local diagnostics keep the normal workspace light and use a separate dark surface. */
+.pro-live-strip{display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .7rem;margin:0;padding:.36rem clamp(.7rem,3vw,1.6rem);font-size:.75rem;background:#f4f8fb;color:#29465e;border-bottom:1px solid #ccdce7;overflow-wrap:anywhere}
+.pro-live-strip[data-state=stale]{background:#fff5df;color:#624517}
+.pro-live-strip[data-state=live]{background:#eff9f3;color:#256244}
+.pro-live-strip b{font-weight:800}
+.pro-problems,.pro-issue-callout{color:#edf5ff;background:#101d2a;border:1px solid #324b60;border-radius:1rem;padding:.72rem;min-width:0;overflow-wrap:anywhere}
+.pro-problems p,.pro-issue-callout p{font-size:.8rem;margin:.55rem 0}
+.pro-problems .pro-problem-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem}
+.pro-problems .pro-problem-bar label{margin:0;color:#d9e7f2}
+.pro-problems .glass,.pro-issue-callout .glass{color:#ecf5ff;background:#233b4d;border-color:#6d8ca3;white-space:normal}
+.pro-problems .glass:hover,.pro-issue-callout .glass:hover{background:#355165;color:#fff}
+.pro-problems :focus-visible,.pro-issue-callout :focus-visible{outline:2px solid #95d6ff;outline-offset:2px}
+.pro-problem-row{display:grid;justify-items:start;gap:.18rem;border:1px solid #3a5265;margin:.16rem 0;padding:.5rem;background:#162838;color:#eef5fc}
+.pro-problem-row:is(:hover,[aria-current=true]){background:#284358;color:#fff}
+.pro-problem-row small,.pro-problem-status{color:#c9deed}
+.pro-problem-detail>.glass{margin:.15rem .25rem .15rem 0}
+.pro-problem-empty{padding:.5rem;font-size:.84rem}
+.pro-fix-patch{max-height:16rem;background:#0c1720!important;color:#e1f3ff!important;border-color:#55738a!important}
+small.pro-problem-badge{display:inline-block;border:1px solid currentColor;border-radius:100vmax;font-weight:750;padding:.08rem .38rem;text-transform:capitalize}
+.pro-problem-badge[data-severity=error]{color:#ffb8c4}
+.pro-problem-badge[data-severity=warning]{color:#ffe0a2}
+.pro-problem-badge[data-severity=info]{color:#a9dbff}
+.pro-problem-badge[data-severity=healthy]{color:#a6e7ba}
+[data-insight=problem-error]{--insight-color:#a3324c;--problem-halo:#a3324c20}
+[data-insight=problem-warning]{--insight-color:#8d5b16;--problem-halo:#8d5b1620}
+[data-insight=problem-info]{--insight-color:#266294;--problem-halo:#26629420}
+[data-insight=problem-healthy]{--insight-color:#346d49;--problem-halo:#346d4920}
+.workspace .fitted-node[data-insight^=problem-]{box-shadow:0 0 0 4px var(--problem-halo)!important}
+.structure-node[data-insight^=problem-]::after{content:'';display:inline-block;inline-size:.55rem;block-size:.55rem;margin-inline-start:.35rem;border-radius:50%;background:var(--insight-color);flex:none}
+.pro-source-mark{color:inherit;background:#ffdbdf;border-radius:.12rem;text-decoration:underline 2px #92283e;text-underline-offset:.21em}
+.pro-issue-callout{margin-block:.55rem}
