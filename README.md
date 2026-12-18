@@ -95,6 +95,42 @@ available. HTTP cache validators avoid re-downloading unchanged static files.
 The web manifest and icons add install metadata; the app does not claim
 offline repository imports or service-worker support.
 
+## Developer workspace
+
+- **Export visualization** downloads an architecture diagram, mapped
+  dependency graph or complexity heatmap as SVG, high-resolution PNG or PDF.
+  PNG and PDF are generated in the browser; labels are escaped, and bounded
+  exports disclose any omitted entries.
+- **Copy share link** keeps the public repo, pinned commit, visualization,
+  diagram zoom, selected file and supported filters. Runtime traces, draft
+  code, local coverage files and browser storage are not shared. PR links
+  preserve the PR destination rather than a cached comparison result.
+- **Offline library** explicitly saves up to five public replay histories in
+  this browser, within an 18 MiB total limit. It samples up to 24 safe text
+  files at the commit selected when saving. Other exact sources, sizes, GitHub
+  branches, and live comparisons require a connection. Clear entries from the
+  library or clear browser site data. The service worker caches the app shell,
+  not API responses. On an eligible secure origin, use the browser's Install
+  action; on iOS use Safari’s Add to Home Screen. Installation is independent
+  of which source files you save.
+- **Commands:** press Ctrl+K or Cmd+K to search files, modules, commits,
+  branches and views. Branch commands open a comparison to the default
+  branch; they do not switch the default-branch replay history. Arrow keys
+  navigate supported graph views and the palette, with Escape returning focus.
+- **Bundle & asset sizes** is weighted by tracked Git blob bytes. It does not
+  measure compiled bundles, registry package sizes or Git LFS downloads.
+- **License & compliance** distinguishes declared licenses, missing
+  declarations, unavailable evidence and potential conflicts to review.
+  Flags are not a legal opinion or an exhaustive inventory.
+- **PR & diff overlay** accepts a public PR in the imported repository or
+  two branch names/full SHAs. It overlays file and hierarchy changes, including
+  ghost nodes for deletions, and lists import-edge differences from bounded
+  verified public source samples when available. It does not edit the
+  repository or claim complete import coverage.
+
+When adding imported client modules in a future release, update the explicit
+shell paths and version in `public/sw.js` so offline reloads remain compatible.
+
 ## Tests
 
 ```sh
