@@ -1,3 +1,5 @@
+import {parseTreeSizes} from './repo-sizes.mjs';
+import {readRepositoryDiff,readDiffEvidence} from './diff-api.mjs';
 import {parseRepositoryInput} from './public/repository-input.mjs';
 import {HttpError,publicError,httpSecurityHeaders} from './http-security.mjs';
 import {createGitHubClient} from './github-client.mjs';
@@ -17,6 +19,7 @@ const authorKey=randomBytes(32);
 const root=fileURLToPath(new URL('./public/',import.meta.url));
 const err=(status,message)=>new HttpError(status,message);
 const github=createGitHubClient({token:process.env.VISUALIZER_GITHUB_TOKEN});
+const publicGitHub=createGitHubClient();
 export function repoKey(input) {
   const value=parseRepositoryInput(input);
   if(!value)throw err(400,'Enter owner/repository or an HTTPS URL on github.com.');
@@ -217,7 +220,7 @@ const localHost=host=>{
   const match=/^(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$/.exec(host);
   return !!match&&(!match[1]||(+match[1]>=1&&+match[1]<=65535));
 };
-export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=queryPackageRisk,
+export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=queryPackageRisk,comparisonLookup=publicGitHub,
   publicOrigin=process.env.VISUALIZER_PUBLIC_ORIGIN,publicApi=process.env.VISUALIZER_PUBLIC_API==='1'}={}){
   const site=createSiteMetadata(publicOrigin), publicHost=site.origin?new URL(site.origin).host:null;
   const assets=new Map();
@@ -229,7 +232,7 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
     return result;
   }
   const cache=new Map(),metadata=new Map(),active=new Set(),pending=new Set();
-  let busy=false,reads=0,branchReads=0,advisoryReads=0,rate=[];
+  let busy=false,reads=0,branchReads=0,advisoryReads=0,diffReads=0,rate=[];
   function remove(path){
     const job=rm(path,{force:true,recursive:true}).catch(()=>{});
     pending.add(job);job.finally(()=>pending.delete(job));return job;
@@ -335,6 +338,39 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
         const value={sha,author};
         entry.profiles.set(sha,value);
         return json(200,value);
+      }
+      if(req.method==='GET'&&pathname==='/api/sizes'){
+        const entry=cache.get(repoKey(q.get('repo'))),sha=q.get('sha')||'';
+        if(!entry?.commits.some(c=>c.sha===sha))throw err(404,'Import this commit before reading its sizes.');
+        entry.sizes??=new Map();
+        if(entry.sizes.has(sha))return json(200,entry.sizes.get(sha));
+        if(reads>=6)throw err(429,'Source reads are busy. Try again shortly.');
+        reads++;entry.readers++;
+        try{
+          const result=parseTreeSizes(await git(entry.cwd,['ls-tree','--full-tree','-r','-l','-z',sha],{signal:ctrl.signal}));
+          if(entry.sizes.size>=4)entry.sizes.delete(entry.sizes.keys().next().value);
+          entry.sizes.set(sha,result);
+          return json(200,result);
+        }finally{reads--;if(!--entry.readers&&entry.expired)void remove(entry.cwd);}
+      }
+      if(req.method==='POST'&&pathname==='/api/diff'){
+        if(req.headers.origin!==applicationOrigin)throw err(403,'Open the Visualizer to compare revisions.');
+        if(diffReads>=2)throw err(429,'Diff lookups are busy. Try again shortly.');
+        const payload=await body(req),repo=repoKey(payload?.repo);
+        if(!cache.has(repo))throw err(404,'Import this public repository before comparing revisions.');
+        diffReads++;
+        try{
+          const options={lookup:comparisonLookup,signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(8500)])};
+          const comparison=await readRepositoryDiff(repo,payload,options);
+          let baseline=comparison;
+          const evidenceOptions={lookup:comparisonLookup,signal:AbortSignal.any([ctrl.signal,AbortSignal.timeout(4500)])};
+          if(comparison.pullRequest&&comparison.publicHead&&comparison.files.length){
+            const resolved=await readRepositoryDiff(repo,{base:comparison.base,head:comparison.head},evidenceOptions).catch(()=>null);
+            if(resolved?.mergeBase)baseline={...comparison,mergeBase:resolved.mergeBase};
+          }
+          const evidence=await readDiffEvidence(repo,baseline,evidenceOptions).catch(()=>null);
+          return json(200,{...comparison,evidence});
+        }finally{diffReads--;}
       }
       if(req.method==='GET'&&pathname==='/api/source'){
         const entry=cache.get(repoKey(q.get('repo'))),sha=q.get('sha')||'';
