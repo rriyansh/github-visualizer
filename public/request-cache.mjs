@@ -4,7 +4,7 @@ export function createRequestCache({maxEntries=60,ttlMs=120_000,maxPending=16,no
   if(!Number.isSafeInteger(maxEntries)||maxEntries<0||!Number.isSafeInteger(maxPending)||maxPending<1||
       !Number.isFinite(ttlMs)||ttlMs<0||typeof now!=='function')throw TypeError('Invalid request cache limits.');
   const values=new Map(),pending=new Map();
-  let active=0;
+  let active=0,hits=0,misses=0,coalesced=0;
   function peek(key,{stale=false}={}){
     const hit=values.get(key);
     return hit&&(stale||hit.expires>now())?hit.value:undefined;
@@ -12,11 +12,12 @@ export function createRequestCache({maxEntries=60,ttlMs=120_000,maxPending=16,no
   function get(key,loader,options={}){
     const old=values.get(key);
     if(old&&old.expires>now()){
-      values.delete(key);values.set(key,old);
+      hits++;values.delete(key);values.set(key,old);
       return Promise.resolve(old.value);
     }
     const flight=pending.get(key);
-    if(flight)return flight;
+    if(flight){coalesced++;return flight;}
+    misses++;
     if(active>=maxPending){
       return Promise.reject(Object.assign(Error('Too many reads in progress. Try again shortly.'),{code:'REQUEST_CACHE_BUSY'}));
     }
@@ -40,7 +41,7 @@ export function createRequestCache({maxEntries=60,ttlMs=120_000,maxPending=16,no
   }
   function clear(){values.clear();pending.clear();}
   function remove(key){values.delete(key);pending.delete(key);}
-  return {get,peek,clear,delete:remove};
+  return {get,peek,clear,delete:remove,stats:()=>({hits,misses,coalesced,pending:active,entries:values.size})};
 }
 
 const field=(headers,key)=>{
