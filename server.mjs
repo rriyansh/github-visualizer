@@ -61,7 +61,7 @@ function git(cwd,args,{signal,cap=12*1024*1024,download=false,progress}={}) {
     });
   });
 }
-async function github(endpoint,signal) {
+async function github(endpoint,signal,maxBytes) {
   let response;
   const deadline=AbortSignal.timeout(12000);
   try{response=await fetch('https://api.github.com'+endpoint,{redirect:'error',
@@ -73,7 +73,19 @@ async function github(endpoint,signal) {
   if(response.status===404)throw err(404,'Public GitHub repository not found.');
   if(response.status===409)throw err(422,'This repository has no commits yet.');
   if(!response.ok)throw err(502,'GitHub could not provide repository details.');
-  return response.json();
+  if(!maxBytes)return response.json();
+  const reader=response.body.getReader(),chunks=[];
+  let size=0;
+  try{
+    for(;;){
+      const {value,done}=await reader.read();
+      if(done)break;
+      size+=value.length;
+      if(size>maxBytes){await reader.cancel();throw err(413,'GitHub branch data exceeds the size limit.');}
+      chunks.push(value);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  }finally{reader.releaseLock();}
 }
 export async function getMeta(repo,signal,lookup=github){
   const info=await lookup('/repos/'+repoKey(repo),signal);
@@ -89,6 +101,65 @@ export async function getMeta(repo,signal,lookup=github){
   return {repo:info.full_name,description:info.description||'',defaultBranch:info.default_branch,head:head.sha,
     url:'https://github.com/'+canonical,owner:{login:info.owner.login,bio:profile.bio||'',
       avatarUrl:'https://avatars.githubusercontent.com/u/'+Number(info.owner.id),url:'https://github.com/'+owner}};
+}
+const BRANCH_LIMIT=32, COMPARISON_LIMIT=8;
+const validBranchName=name=>typeof name==='string'&&name.length>0&&name.length<=1024&&
+  !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name);
+const asBranch=row=>validBranchName(row?.name)&&SHA.test(row?.commit?.sha)
+  ? {name:row.name,sha:row.commit.sha,protected:typeof row.protected==='boolean'?row.protected:null}:null;
+const uncertain=()=>({relation:'unknown',ahead:null,behind:null,mergeBase:null});
+function comparison(value,base,head){
+  const ahead=value?.ahead_by,behind=value?.behind_by,mergeBase=value?.merge_base_commit?.sha;
+  if(value?.base_commit?.sha!==base||!Number.isSafeInteger(ahead)||ahead<0||
+    !Number.isSafeInteger(behind)||behind<0||!SHA.test(mergeBase))return uncertain();
+  const relation=ahead>0&&behind>0?'diverged':ahead>0?'ahead':behind>0?'behind':'unknown';
+  if(relation==='unknown'||value.status!==relation||
+    (relation==='ahead'&&mergeBase!==base)||(relation==='behind'&&mergeBase!==head)||
+    (relation==='diverged'&&(mergeBase===head||mergeBase===base)))return uncertain();
+  return {relation,ahead,behind,mergeBase};
+}
+export async function readBranches(meta,signal,lookup=github){
+  const base='/repos/'+repoKey(meta.repo);
+  const defaultBranch=meta.defaultBranch;
+  if(!validBranchName(defaultBranch)||!SHA.test(meta.head))throw err(502,'The repository default branch is unavailable.');
+  const rows=await lookup(base+'/branches?per_page='+(BRANCH_LIMIT+1),signal,512*1024);
+  if(!Array.isArray(rows))throw err(502,'GitHub did not provide branch data.');
+  let defaultRef=null;
+  const refs=new Map();
+  for(const item of rows.slice(0,BRANCH_LIMIT+1)){
+    const ref=asBranch(item);
+    if(!ref)continue;
+    if(ref.name===defaultBranch)defaultRef??=ref;
+    else if(!refs.has(ref.name))refs.set(ref.name,ref);
+  }
+  if(!defaultRef&&!signal?.aborted){
+    try{
+      const found=asBranch(await lookup(base+'/branches/'+encodeURIComponent(defaultBranch),signal,256*1024));
+      if(found?.name===defaultBranch)defaultRef=found;
+    }catch{/* When the live default is unavailable, label the imported fallback. */}
+  }
+  const defaultHeadFromReplay=!defaultRef;
+  defaultRef??={name:defaultBranch,sha:meta.head,protected:null};
+  const defaultHead=defaultRef.sha;
+  const order=(a,b)=>a.name.localeCompare(b.name,'en')||(a.name<b.name?-1:a.name>b.name?1:0);
+  const visible=[defaultRef,...[...refs.values()].sort(order).slice(0,BRANCH_LIMIT-1)];
+  const heads=[...new Set(visible.slice(1).map(ref=>ref.sha).filter(sha=>sha!==defaultHead))];
+  const pending=heads.slice(0,COMPARISON_LIMIT),comparisons=new Map();
+  let index=0;
+  await Promise.all(Array.from({length:Math.min(3,pending.length)},async()=>{
+    while(!signal?.aborted&&index<pending.length){
+      const sha=pending[index++];
+      try{
+        const data=await lookup(base+'/compare/'+defaultHead+'...'+sha+'?per_page=1',signal,1024*1024);
+        comparisons.set(sha,comparison(data,defaultHead,sha));
+      }catch{comparisons.set(sha,uncertain());}
+    }
+  }));
+  const branches=visible.map((ref,i)=>({...ref,...(ref.sha===defaultHead
+    ? {relation:i?'same':'default',ahead:0,behind:0,mergeBase:defaultHead}
+    : comparisons.get(ref.sha)??uncertain())}));
+  return {defaultBranch,defaultHead,defaultHeadFromReplay,truncated:rows.length>BRANCH_LIMIT||refs.size>=BRANCH_LIMIT,
+    comparisonLimit:COMPARISON_LIMIT,comparisonLimited:heads.length>COMPARISON_LIMIT,branches};
 }
 const decode=buffer=>new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(buffer);
 export function parseDiff(buffer){
@@ -164,7 +235,7 @@ async function body(req){
 }
 export function buildServer({lookup=github,importRepo=importGit}={}){
   const cache=new Map(),metadata=new Map(),active=new Set(),pending=new Set();
-  let busy=false,reads=0,rate=[];
+  let busy=false,reads=0,branchReads=0,rate=[];
   function remove(path){
     const job=rm(path,{force:true,recursive:true}).catch(()=>{});
     pending.add(job);job.finally(()=>pending.delete(job));return job;
@@ -209,6 +280,22 @@ export function buildServer({lookup=github,importRepo=importGit}={}){
       const now=Date.now();rate=rate.filter(t=>now-t<60000);
       if(rate.length>=120)throw err(429,'Too many local requests. Try again shortly.');rate.push(now);
       if(req.method==='GET'&&pathname==='/api/meta')return json(200,await meta(repoKey(q.get('repo')),ctrl.signal));
+      if(req.method==='GET'&&pathname==='/api/branches'){
+        const key=repoKey(q.get('repo')),entry=cache.get(key);
+        if(!entry)throw err(404,'Import this repository before viewing its branches.');
+        const held=entry.branchMap;
+        if(held?.value&&now<held.until)return json(200,held.value);
+        if(held?.pending)return json(200,await held.pending);
+        if(branchReads>=2)throw err(429,'Too many branch maps are loading. Try again shortly.');
+        branchReads++;
+        const map={pending:readBranches(entry.meta,AbortSignal.any([ctrl.signal,AbortSignal.timeout(7800)]),lookup)};
+        entry.branchMap=map;
+        try{
+          const value=await map.pending, partial=value.defaultHeadFromReplay||value.branches.some(row=>row.relation==='unknown');
+          map.value=value;map.until=Date.now()+(partial?30000:120000);
+          return json(200,value);
+        }finally{map.pending=null;branchReads--;}
+      }
       if(req.method==='GET'&&pathname==='/api/author'){
         const key=repoKey(q.get('repo')), sha=q.get('sha')||'', entry=cache.get(key);
         if(!entry?.commits.some(c=>c.sha===sha))throw err(404,'Import this commit first.');
