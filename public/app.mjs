@@ -18,6 +18,7 @@ import {analyzeDependencies,supportsDependencySource} from './dependency-analysi
 import {analyzeComplexity} from './complexity-analysis.mjs';
 import {summarizeChurn} from './churn.mjs';
 import {tokenizeSyntax} from './syntax.mjs';
+import {isSensitiveSourcePath,redactSecrets} from './secret-redaction.mjs';
 import {contributionCalendar,buildGuide,guideManifestPaths,buildAiContext,isSafeContextPath,GUIDE_LOCALES} from './insights.mjs';
 
 const $ = id => document.getElementById(id);
@@ -330,6 +331,7 @@ async function submit(raw,pinned,restored){
 }
 function exact(path,sha=head().sha){
   if(!path||!shaOk(sha))return Promise.reject(Error('An exact file snapshot is unavailable.'));
+  if(isSensitiveSourcePath(path))return Promise.reject(Error('Credential files are not previewed.'));
   const repo=data.meta.repo, savedOnly=offlineMode;
   const key=new URLSearchParams({repo,path,sha}).toString();
   return snapshots.get(key,async()=>{
@@ -342,7 +344,8 @@ function exact(path,sha=head().sha){
     }else file=await readOfflineFile(repo,sha,path);
     if(!file)throw Error('This exact source file was not saved. Open the online replay to fetch it.');
     if(file.sha!==sha||file.path!==path||typeof file.content!=='string')throw Error('Could not verify this source snapshot.');
-    return file;
+    const safe=redactSecrets(file.content);
+    return {...file,content:safe.text,redacted:file.redacted===true||safe.redactions>0};
   });
 }
 function render(focus=true){
@@ -511,7 +514,7 @@ function tourPanel(page,revision){
 function sourcePanel(page,revision,showHistory=true){
   const path=selected,sha=head().sha;
   page.append(element('h4',path,'source-title'));
-  if(shaOk(sha)){
+  if(shaOk(sha)&&!isSensitiveSourcePath(path)){
     const anchor=element('a','','glass');anchor.href=repoUrl().replace(/\/$/,'')+'/blob/'+sha+'/'+path.split('/').map(encodeURIComponent).join('/');
     anchor.target='_blank';anchor.rel='noopener noreferrer';anchor.innerHTML=mark+'<span>Open</span>';anchor.setAttribute('aria-label','Open file on GitHub');page.append(anchor);
   }
@@ -521,7 +524,9 @@ function sourcePanel(page,revision,showHistory=true){
     for(const [text,kind] of tokenizeSyntax(file.content||'(Empty file)',path)){
       fragment.append(kind==='plain'?document.createTextNode(text):element('span',text,'syntax-'+kind));
     }
-    code.append(fragment);pre.append(code);pre.tabIndex=0;content.replaceChildren(pre);}}).catch(error=>{if(epoch===revision&&content.isConnected)content.textContent=error.message;});
+    code.append(fragment);pre.append(code);pre.tabIndex=0;content.replaceChildren();
+    if(file.redacted)content.append(element('p','Possible credentials were hidden.','quiet'));
+    content.append(pre);}}).catch(error=>{if(epoch===revision&&content.isConnected)content.textContent=error.message;});
   if(!showHistory)return;
   const history=data.history.get(path)||[], nav=element('div','','jump');
   const positions=[history[0],history.findLast(x=>x.i<frame),history.find(x=>x.i>frame),history.at(-1)];
