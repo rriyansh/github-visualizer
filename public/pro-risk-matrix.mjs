@@ -1,3 +1,4 @@
+import {collectPackageVersions} from './package-risk.mjs';
 const NAME=/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
 const VERSION=/^(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})\.(0|[1-9]\d{0,14})(?:-([\w-]+(?:\.[\w-]+)*))?(?:\+[\w-]+(?:\.[\w-]+)*)?$/;
 const LOCK=/(?:^|\/)(?:package-lock|npm-shrinkwrap)\.json$/;
@@ -141,11 +142,28 @@ export function buildRiskMatrix(sources,{packageRisks=[],licenseReport=null,limi
       counts[result.severity]++;
     }
   }
+  const pythonSpecs=input.filter(item=>typeof item?.path==='string'&&/requirements(?:[-_.][\\w-]+)?\\.txt$/i.test(item.path));
+  const pins=collectPackageVersions(pythonSpecs,{limit:200});
+  for(const py of pins.packages.filter(x=>x.ecosystem==='PyPI')){
+    const key=identity('PyPI',py.name,py.version), risk=risks.get(key), license=licenses.get(key);
+    const advisories=Array.isArray(risk?.advisories)?risk.advisories.slice(0,25):null;
+    const licenseStatus=license?.status??'unknown';
+    const severity=advisories?.length?'advisory':['review','missing'].includes(licenseStatus)?'review':
+      advisories===null||risk?.partial||licenseStatus==='unknown'?'unknown':'ok';
+    packages.push({id:key,name:py.name,version:py.version,ecosystem:'PyPI',direct:true,registryEvidence:true,
+      declarationOnly:true,manifest:py.manifests[0],modules:py.modules,license:license?.license??null,licenseStatus,
+      licenseReason:license?.reason??'A requirements pin does not establish a package license or transitive dependency tree.',
+      severity,advisories,findings:['pinned-requirement']});
+    counts[severity]++;
+  }
+  invalidManifests+=pins.invalidManifests;
+  truncated||=pins.truncated;
   const severity={advisory:0,review:1,unknown:2,ok:3};
   packages.sort((a,b)=>severity[a.severity]-severity[b.severity]||Number(b.direct)-Number(a.direct)||order(a.name,b.name)||order(a.id,b.id));
   const visible=packages.slice(0,max), visibleIds=new Set(visible.map(pkg=>pkg.id));
   const warnings=[];
   if(!locks.size)warnings.push('No supported npm lockfile was available; manifest ranges do not establish a transitive tree.');
+  if(pythonSpecs.length)warnings.push('Exact Python requirements are declarations, not a resolved transitive tree.');
   if(invalidManifests)warnings.push('Some manifests were malformed or exceeded the input limit.');
   if(unresolvedEdges)warnings.push('Some optional, peer, workspace or unresolved dependency references have no scanned lockfile slot.');
   return {packages:visible,edges:edges.filter(edge=>visibleIds.has(edge.to)&&(edge.module!==null||visibleIds.has(edge.from))),
