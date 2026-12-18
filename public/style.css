@@ -127,3 +127,30 @@
 summary.analysis-heading>strong{display:inline-flex;align-items:baseline;gap:.35rem}
 .analysis-disclosure{flex:none;color:#575757}
 .analysis-card[open] .analysis-disclosure{transform:rotate(90deg)}
+
+/* Workflow analytics reuse the information sidebar's rows, cards, and palette. */
+.suite-menu-label{font-size:.77rem;margin:.3rem 0 -.25rem;color:#575757}
+.suite-list-row,.suite-file-row{font-size:.82rem;overflow-wrap:anywhere}
+.suite-list-row{padding:.32rem .24rem}
+.suite-list-row small{display:block}
+.suite-file-row{display:grid;gap:.13rem;justify-content:stretch}
+.suite-input{min-width:0;max-width:100%;border-radius:.65rem;resize:vertical;font:inherit}
+.trace-label+.trace-label{margin-top:.7rem}
+.cycle-map{display:block;max-width:100%;width:100%;height:auto;color:#272727}
+.cycle-map .cycle-edge{fill:none;stroke:#656565;stroke-width:1.55}
+.cycle-map .observed{stroke-dasharray:4 3}
+.cycle-map circle{fill:#fff;stroke:#454545;stroke-width:1.4}
+.cycle-map text{fill:currentColor;font:650 10px "DM Sans",system-ui,sans-serif}
+.branch-card{display:block}
+.branch-card .glass{width:max-content}
+.branch-lane{height:13px;border-top:2px solid #666;margin:.6rem 0 0 .2rem;width:75%;position:relative}
+.branch-lane::before,.branch-lane::after{content:"";position:absolute;left:0;top:-5px;width:7px;height:7px;border:1px solid #444;background:#fff;border-radius:50%}
+.branch-lane::after{left:auto;right:0}
+.branch-lane[data-relation=ahead],.branch-lane[data-relation=diverged]{border-top:0;border-left:2px solid #666;border-bottom:2px solid #666;border-bottom-left-radius:.65rem}
+.branch-lane:is([data-relation=ahead],[data-relation=diverged])::after{top:auto;bottom:-5px}
+.branch-lane[data-relation=unknown]{border-top-style:dashed}
+.suite-file-row[data-coverage]{border-inline-start:3px solid var(--coverage-accent,#aaa)}
+.suite-file-row[data-coverage=low]{--coverage-accent:#9d394c}
+.suite-file-row[data-coverage=medium]{--coverage-accent:#9b711e}
+.suite-file-row[data-coverage=high]{--coverage-accent:#447b51}
+.analytics-output{grid-template-columns:minmax(0,1fr)}
