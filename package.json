@@ -9,6 +9,8 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test",
-    "watch": "node scripts/watch-main.mjs"
+    "watch": "node scripts/watch-main.mjs",
+    "lint": "node scripts/check-project.mjs lint",
+    "build": "node scripts/check-project.mjs build"
   }
 }
