@@ -18,6 +18,7 @@ export function collectMarks(rows){
       if((levels[out.get(name)]?.[0]??0)<levels[kind][0])out.set(name,kind);
     };
     put(current);
+    if(kind==='problem-healthy')continue;
     for(let at=current.lastIndexOf('/');at>=0;at=current.lastIndexOf('/')){
       current=current.slice(0,at);put(current);
     }
