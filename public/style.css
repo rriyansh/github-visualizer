@@ -167,3 +167,7 @@ summary.analysis-heading>strong{display:inline-flex;align-items:baseline;gap:.35
 [data-insight=modified]{--insight-color:#a17435}
 #panel .analytics-output select{min-width:0;max-width:100%;text-overflow:ellipsis}
 #panel .analysis-card a.glass{margin:.12rem .2rem .12rem 0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+
+/* A keyboard-only bypass; no change to the normal workspace layout. */
+.skip-link{position:absolute;inset:.5rem auto auto .6rem;z-index:6;transform:translateY(-160%);padding:.48rem .7rem;background:#fff;color:#222;border-radius:.5rem;font:inherit}
+.skip-link:focus{transform:none}
