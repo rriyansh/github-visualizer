@@ -1,3 +1,5 @@
+import {parseRepositoryInput} from './repository-input.mjs';
+import {createRequestCache,retryDelay} from './request-cache.mjs';
 import {advancedLabels,advancedIcons,renderAdvanced} from './advanced-panels.mjs';
 import {collectMarks,commitMarks} from './insight-marks.mjs';
 import {compareImportCycles} from './impact-analysis.mjs';
@@ -23,14 +25,13 @@ const button = (text,action,cls='glass') => {
 };
 const dateFormat=new Intl.DateTimeFormat('en',{dateStyle:'medium',timeZone:'UTC'});
 const shaOk=s=>typeof s==='string'&&/^[a-f\d]{40}$/i.test(s);
-const repoInput=/^(?:https:\/\/(?:www\.)?github\.com\/)?([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i;
 const mark='<svg class="mark" aria-hidden="true" viewBox="0 0 16 16"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38l-.01-1.49c-2.22.49-2.69-1.07-2.69-1.07-.36-.92-.88-1.17-.88-1.17-.72-.49.06-.48.06-.48.8.06 1.22.82 1.22.82.71 1.22 1.87.87 2.33.67.07-.52.28-.87.51-1.07-1.77-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.01.08-2.11 0 0 .67-.21 2.2.82a7.67 7.67 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.91.08 2.11.51.56.82 1.28.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48l-.01 2.31c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg>';
 $('info-logo').innerHTML=mark;
 const labels={files:'Files',contributions:'Contributions',churn:'Code churn',guide:'Guide',tour:'Walkthrough',dependencies:'Dependencies',complexity:'Complexity',bus:'Bus factor',source:'Source code',...workflowLabels,...advancedLabels};
 const icons={
   ...workflowIcons,...advancedIcons,
   files:'<path pathLength="1" class="file-outline" d="M15 2h-4a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V8"/><path pathLength="1" class="file-fold" d="M16.706 2.706A2.4 2.4 0 0 0 15 2v5a1 1 0 0 0 1 1h5a2.4 2.4 0 0 0-.706-1.706z"/><path pathLength="1" class="file-back" d="M5 7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h8a2 2 0 0 0 1.732-1"/>',
-  contributions:[0,1,2,1,3,4,0,2,4,1,3,2].map((level,i)=>'<rect width="4" height="4" rx=".8" x="'+(1+i%4*5.8)+'" y="'+(4+Math.floor(i/4)*6)+'" class="contribution-icon-level-'+level+'" style="--step:'+i+'"/>').join(''),
+  contributions:[0,1,2,1,3,4,0,2,4,1,3,2].map((level,i)=>'<rect width="4" height="4" rx=".8" x="'+(1+i%4*5.8)+'" y="'+(4+Math.floor(i/4)*6)+'" class="contribution-icon-level-'+level+'"/>').join(''),
   churn:'<path d="M3 4v16h18M7 14v3m4-8v8m4-5v5m4-10v10" stroke-linecap="round"/>',
   dependencies:'<path d="M12 7v5m-6 5v-5h12v5"/><circle cx="12" cy="4.5" r="2.5"/><circle cx="6" cy="19.5" r="2.5"/><circle cx="18" cy="19.5" r="2.5"/>',
   complexity:'<path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18M15 3v18"/><path fill="currentColor" d="M9 9h6v6H9z"/>',
@@ -38,7 +39,7 @@ const icons={
   tour:'<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H17a3 3 0 0 1 0 6H7a3 3 0 0 0 0 6h8.5" stroke-linecap="round"/>',
   guide:'<path pathLength="1" d="M2 5q5-2 10 2 5-4 10-2v14q-5-2-10 2-5-4-10-2zM12 7v14"/>'
 };
-const icon=key=>{const node=element('span','','menu-icon menu-icon-'+key);node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';return node;};
+const icon=key=>{const node=element('span','','menu-icon menu-icon-'+key);node.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">'+icons[key]+'</svg>';if(key==='contributions')node.querySelectorAll('rect').forEach((rect,i)=>rect.style.setProperty('--step',i));return node;};
 let data, graph, mapMode='diagram', frame=0, selected='', view='menu', back='menu', query='', filtered=false, cap=80;
 let runtimeTrace;
 const coverageReports=new Map(), riskReports=new Map();
@@ -47,7 +48,8 @@ let advancedMarks=EMPTY_MARKS, replayDraw, cycleText='', cycleRevision=0;
 let tourStep, churnWindow='0', churnLimit=25;
 const churnCache=new WeakMap();
 let dateChoice='', year, locale='en', started=false, timer, noticeTimer, activeImport=false, refreshing=false, epoch=0;
-const snapshots=new Map(), portraits=new Map();
+const snapshots=createRequestCache({maxEntries:60,ttlMs:180000}), recent=createRequestCache({maxEntries:20,ttlMs:25000}), portraits=new Map();
+let upstreamResumeAt=0, importRetryTimer, returnControl='';
 let portraitRequested='',portraitTimer;
 const head=()=>data.commits[frame];
 const structure=createStructure($('structure'),selectFile);
@@ -62,21 +64,40 @@ function notify(text){
   clearTimeout(noticeTimer);$('notice').textContent=text;$('notice').hidden=false;
   noticeTimer=setTimeout(()=>$('notice').hidden=true,6500);
 }
+function requestError(payload,response,fallback){
+  const error=Error(typeof payload?.error==='string'?payload.error:fallback);
+  if(payload?.code==='github_rate_limit'){
+    const numeric=Number(payload.retryAfter);
+    const wait=Number.isSafeInteger(numeric)&&numeric>0?Math.min(numeric,3600)*1000:retryDelay(response?.headers);
+    upstreamResumeAt=Math.max(upstreamResumeAt,Date.now()+wait);
+    error.retryableAt=upstreamResumeAt;
+  }
+  return error;
+}
 async function fetchJson(url){
-  const response=await fetch(url,{signal:AbortSignal.timeout(9000)});
-  const payload=await response.json();
-  if(!response.ok)throw Error(payload.error||'Request failed.');
-  return payload;
+  const load=async()=>{
+    let response;
+    try{response=await fetch(url,{signal:AbortSignal.timeout(9000)});}
+    catch{throw Error('Connection unavailable. Try again.');}
+    const payload=await response.json().catch(()=>null);
+    if(!response.ok||!payload)throw requestError(payload,response,'Request failed. Try again.');
+    return payload;
+  };
+  if(url.startsWith('/api/branches?')||url.startsWith('/api/author?'))return recent.get(url,load);
+  return load();
 }
 async function ingest(route,repo,progress){
-  const res=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repo})});
-  if(!res.ok||!res.body)throw Error((await res.json().catch(()=>({}))).error||'Unable to import repository.');
+  let res;
+  try{res=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({repo}),signal:AbortSignal.timeout(100000)});}
+  catch{throw Error('Connection unavailable. Try again.');}
+  if(!res.ok||!res.body)throw requestError(await res.json().catch(()=>null),res,'Unable to import repository.');
   const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer='',result;
   function read(line){
     if(!line.trim())return;
-    const row=JSON.parse(line);
-    if(row.type==='error')throw Error(row.error||'Import failed.');
+    let row;
+    try{row=JSON.parse(line);}catch{throw Error('The replay response was interrupted. Try again.');}
+    if(row.type==='error')throw requestError(row,res,'Import failed.');
     if(row.type==='progress')progress(row.message);
     if(row.type==='result')result=row;
   }
@@ -99,7 +120,7 @@ function hydrate(snapshot){
     if(!change.path)return; const rows=history.get(change.path)||[];
     rows.push({commit,change,i});history.set(change.path,rows);
   }));
-  snapshots.clear(); portraits.clear(); portraitRequested=''; clearTimeout(portraitTimer);
+  if(data?.meta?.repo!==snapshot.meta.repo){snapshots.clear();recent.clear();} portraits.clear(); portraitRequested=''; clearTimeout(portraitTimer);
   return {...snapshot,history};
 }
 function paths(at=frame){
@@ -155,7 +176,7 @@ function move(i,focus=false,redraw=true){
   if(view==='replay'&&replayDraw)replayDraw(frame);
   else if(redraw&&view!=='menu')render(false);
 }
-function show(name){view=name;if(name!=='source')selected='';sync();render();}
+function show(name){if(name==='menu'&&view!=='menu')returnControl=view==='source'?back:view;view=name;if(name!=='source')selected='';sync();render();}
 function selectFile(path){
   stop();if(view!=='source')back=view;selected=path;view='source';sync(true);render();
 }
@@ -183,32 +204,53 @@ function setup(snapshot,pinned){
   $('bio').textContent=owner.bio||'';
   const avatar=safeUrl(owner.avatarUrl,'avatars.githubusercontent.com');$('avatar').hidden=!avatar;if(avatar)$('avatar').src=avatar;
   graph?.destroy();graph=createGraph($('graph'),{onSelect:selectFile});changeMap('diagram');render();
+  $('map-modes').querySelector('[data-mode=diagram]').focus({preventScroll:true});
   if(data.truncated)notify('Showing the latest available default-branch history.');
+}
+function showImportFailure(message,invalid=false){
+  $('import-error').textContent=message;$('import-error').hidden=false;
+  if(invalid)$('repo').setAttribute('aria-invalid','true');else $('repo').removeAttribute('aria-invalid');
+  $('repo').setAttribute('aria-describedby','repo-hint import-error');
+}
+function restoreImportControl(){
+  clearTimeout(importRetryTimer);
+  const left=upstreamResumeAt-Date.now();
+  $('visualize').disabled=activeImport||left>0;
+  if(left>0){
+    const mins=Math.max(1,Math.ceil(left/60000));
+    showImportFailure('GitHub is rate limiting requests. Try again in about '+mins+' '+(mins===1?'minute':'minutes')+'.');
+    importRetryTimer=setTimeout(restoreImportControl,Math.min(left,60000));
+  }else if($('import-error').textContent.startsWith('GitHub is rate limiting')){
+    showImportFailure('GitHub retry window has passed. You can try again.');
+  }
 }
 async function submit(raw,pinned){
   if(activeImport)return;
-  const input=repoInput.exec(raw.trim());
-  if(!input||['.','..'].includes(input[2])){
-    $('import-error').textContent='Enter a public GitHub repository such as owner/repository.';$('import-error').hidden=false;return;
-  }
+  const input=parseRepositoryInput(raw);
+  if(!input){showImportFailure('Enter owner/repository or an HTTPS URL on github.com.',true);$('repo').focus();return;}
+  if(Date.now()<upstreamResumeAt){restoreImportControl();return;}
   activeImport=true;$('visualize').disabled=true;$('visualize').setAttribute('aria-busy','true');
   $('repo').hidden=true;$('progress').hidden=false;$('import-error').hidden=true;
+  $('repo').removeAttribute('aria-invalid');$('repo').setAttribute('aria-describedby','repo-hint');
   const progress=text=>$('progress').replaceChildren(element('span',text));
   progress('Checking repository…');
-  try{setup(await ingest('/api/import',input[1]+'/'+input[2],progress),pinned);}
-  catch(error){$('import-error').textContent=error.message;$('import-error').hidden=false;}
-  finally{activeImport=false;$('repo').hidden=false;$('progress').hidden=true;$('visualize').disabled=false;$('visualize').removeAttribute('aria-busy');}
+  let failed=false;
+  try{setup(await ingest('/api/import',input.key,progress),pinned);}
+  catch(error){failed=true;showImportFailure(error.retryableAt?'GitHub is rate limiting requests.':error.message);}
+  finally{
+    activeImport=false;$('repo').hidden=false;$('progress').hidden=true;
+    $('visualize').removeAttribute('aria-busy');restoreImportControl();
+    if(failed)$('repo').focus();
+  }
 }
 function exact(path,sha=head().sha){
   if(!path||!shaOk(sha))return Promise.reject(Error('An exact file snapshot is unavailable.'));
   const key=new URLSearchParams({repo:data.meta.repo,path,sha}).toString();
-  if(snapshots.has(key))return snapshots.get(key);
-  if(snapshots.size>=60)snapshots.delete(snapshots.keys().next().value);
-  const request=fetchJson('/api/source?'+key).then(file=>{
+  return snapshots.get(key,async()=>{
+    const file=await fetchJson('/api/source?'+key);
     if(file.sha!==sha||file.path!==path||typeof file.content!=='string')throw Error('Could not verify this source snapshot.');
     return file;
   });
-  request.catch(()=>snapshots.delete(key));snapshots.set(key,request);return request;
 }
 function render(focus=true){
   const root=$('panel');root.replaceChildren();const revision=++epoch;
@@ -239,8 +281,12 @@ function render(focus=true){
         if(['dependencies','complexity','bus'].includes(name)||Object.hasOwn(workflowLabels,name)||Object.hasOwn(advancedLabels,name))stop();
         show(name);
       });
-      action.append(icon(name),element('span',labels[name]),element('span','›'));nav.append(action);
-    }root.append(nav);return;
+      action.dataset.action=name;
+      const arrow=element('span','›');arrow.setAttribute('aria-hidden','true');
+      action.append(icon(name),element('span',labels[name]),arrow);nav.append(action);
+    }root.append(nav);
+    if(focus&&returnControl)nav.querySelector('[data-action="'+returnControl+'"]')?.focus({preventScroll:true});
+    returnControl='';return;
   }
   const page=element('section','','panel-view');root.append(page);
   const bar=element('div','','panel-bar'),title=element('h3',labels[view]);title.tabIndex=-1;
@@ -687,7 +733,12 @@ $('copy-ai').onclick=async()=>{
   }catch{notify('Could not copy AI context.');}finally{action.disabled=false;action.removeAttribute('aria-busy');}
 };
 $('load-form').onsubmit=event=>{event.preventDefault();void submit($('repo').value);};
-$('home').onclick=()=>{stop();cycleRevision++;clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();};
+$('panel').addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||view==='menu'||mapMode==='tree'||
+    event.target.closest('input,textarea,select,[contenteditable]'))return;
+  event.preventDefault();show(view==='source'?back:'menu');
+});
+$('home').onclick=()=>{stop();cycleRevision++;snapshots.clear();recent.clear();coverageReports.clear();riskReports.clear();clearTimeout(portraitTimer);graph?.destroy();graph=null;data=null;++epoch;$('workspace').hidden=true;$('landing').hidden=false;$('repo').focus();};
 $('avatar').onerror=()=>{$('avatar').hidden=true;};
 $('timeline').oninput=event=>{stop();move(Number(event.target.value));};
 $('play').onclick=()=>{
@@ -701,7 +752,7 @@ $('play').onclick=()=>{
   },220);
 };
 setInterval(async()=>{
-  if(!data||refreshing||timer||document.hidden)return;
+  if(!data||refreshing||timer||document.hidden||Date.now()<upstreamResumeAt)return;
   const current=data;
   refreshing=true;
   try{
@@ -715,7 +766,7 @@ setInterval(async()=>{
     const idx=data.commits.findIndex(c=>c.sha===seen);
     move(atHead||idx<0?data.commits.length-1:idx);notify('Replay updated with new GitHub commits.');
     void checkRefreshedCycles(current.meta.head,data);
-  }catch{/* A failed refresh leaves the current trusted snapshot intact. */}finally{refreshing=false;}
+  }catch(error){if(data===current&&error.retryableAt)notify('GitHub refresh paused by its rate limit. You can keep viewing this replay.');}finally{refreshing=false;}
 },90_000);
 async function checkRefreshedCycles(previousSha,current){
   const run=++cycleRevision, active=()=>data===current&&run===cycleRevision;
