@@ -24,6 +24,17 @@ export async function runWorkerJob(kind,value){
     return planDiagram(value.repo,paths,value.width,value.height);
   }
   if(kind==='regression')return analyzeRegression(value);
+  if(kind==='problems'){
+    const {paths,sources}=inputs(value);
+    const {scanProblems}=await import('./pro-problems.mjs');
+    const diagnostics=scanProblems(paths,sources);
+    const graph=analyzeDependencies(paths,sources.filter(x=>!x.redacted));
+    return {...diagnostics,edges:graph.edges.filter(x=>x.static).slice(0,4000).map(({from,to})=>({from,to}))};
+  }
+  if(kind==='previewProblem'){
+    const {previewProblemFix}=await import('./pro-problems.mjs');
+    return previewProblemFix(value?.content,value?.problem);
+  }
   if(kind==='ast'){
     const {paths,sources}=inputs(value);
     const {analyzeCallGraph}=await import('./pro-ast.mjs');
