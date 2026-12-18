@@ -10,6 +10,7 @@ const astPath=path=>/\.[cm]?js$/i.test(path);
 const complexityPath=path=>/\.(?:[cm]?[jt]s|pyw?)$/i.test(path);
 const riskPath=path=>isLicenseManifest(path)||/(?:^|\/)(?:npm-shrinkwrap\.json|requirements\.txt)$/i.test(path);
 const ruleKey='visualizer:architecture-rules:v1:';
+const followByRepo=new Map();
 const ru=s=>ruleKey+s;
 function readRules(repo){
   try{const text=localStorage.getItem(ru(repo)); if(text&&text.length<=16000)return parseBoundaryRules(JSON.parse(text));}
@@ -140,12 +141,21 @@ export function renderPro(view,page,c){
     const follow=e('input');follow.type='checkbox';
     const toggle=e('label','Follow moving revisions (90-second checks) ','trace-label');toggle.append(follow);
     let interval,comparing=false;
+    const restored=followByRepo.get(repo);
+    if(restored){pr.field.value=restored.pr;base.field.value=restored.base;head.field.value=restored.head;follow.checked=true;}
+    function remember(){
+      followByRepo.delete(repo);
+      followByRepo.set(repo,{pr:pr.field.value,base:base.field.value,head:head.field.value});
+      if(followByRepo.size>5)followByRepo.delete(followByRepo.keys().next().value);
+    }
     const go=run('Compare architecture',async()=>{
         if(comparing)return;
         comparing=true;
         try{
         const url=pr.field.value.trim(),a=base.field.value.trim(),b=head.field.value.trim();
         if((url&&(a||b))||(!url&&(!a||!b))){out('Use either a pull request URL or both revisions.');return;}
+        if(!navigator.onLine){out('Connect to compare moving revisions.');return;}
+        if(follow.checked)remember();
         out('Reading verified trees and a bounded source sample…');
         const payload=await c.regression(url?{pr:url}:{base:a,head:b});
         if(!active())return;
@@ -167,15 +177,17 @@ export function renderPro(view,page,c){
       },()=> 'Could not verify and compare these public revisions. Check both refs and try again.');
     follow.onchange=()=>{
       clearInterval(interval);
-      if(!follow.checked)return;
+      if(!follow.checked){followByRepo.delete(repo);return;}
+      remember();
       if(!area.childElementCount)go.click();
       interval=setInterval(()=>{
         if(!active()){clearInterval(interval);return;}
         if(!document.hidden&&navigator.onLine&&!comparing)go.click();
       },90000);
     };
-    page.append(note('Compare pinned revisions. Findings reflect the files actually read; tracked blob bytes are not production bundle size.'),
+    page.append(note('Compare pinned revisions. Highlights mark files in the open replay. Tracked blob bytes are not production bundle size.'),
       pr.wrap,base.wrap,head.wrap,go,toggle,news,area);
+    if(restored)follow.onchange();
   }
   function risk(){
     let sources=[],report,filter='all',latest;
@@ -209,6 +221,7 @@ export function renderPro(view,page,c){
     }
     const load=run('Read dependency manifests',async()=>{sources=(await scan(riskPath,'Reading manifest evidence')).sources;if(active())await build();});
     const check=run('Check public registry versions',async()=>{
+      if(!navigator.onLine){out('Connect to check public registry versions.');return;}
       if(!report?.packages?.length){out('Read dependency manifests first.');return;}
       const targets=report.packages.filter(x=>x.registryEvidence===true).slice(0,16)
         .map(({ecosystem,name,version})=>({ecosystem,name,version}));
@@ -300,7 +313,7 @@ export function renderPro(view,page,c){
       ].flat());
       frame=setTimeout(update,1200);
     };
-    const snapshot=async()=>{try{quota=await c.diagnostics();}catch{/* private runtime stats may be unavailable */}if(active()&&!closed){clearTimeout(frame);update();}};
+    const snapshot=async()=>{try{if(navigator.onLine)quota=await c.diagnostics();}catch{/* private runtime stats may be unavailable */}if(active()&&!closed){clearTimeout(frame);update();}};
     page.append(note('Measurements stay in this browser or on the local Visualizer server. No analytics or tracking events are sent.'),run('Refresh GitHub quota',snapshot),stats);update();void snapshot();
   }
   function reports(){
