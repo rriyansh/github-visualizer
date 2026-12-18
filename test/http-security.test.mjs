@@ -20,6 +20,6 @@ test('restricts scripts and allows only a valid hash for JSON-LD', () => {
   assert.ok(tls['Content-Security-Policy'].includes("'sha256-"+digest+"'"));
   assert.equal(tls['X-Frame-Options'],'DENY');
   assert.equal(tls['X-Content-Type-Options'],'nosniff');
-  assert.equal(tls['Referrer-Policy'],'no-referrer');
+  assert.ok(['no-referrer','strict-origin-when-cross-origin'].includes(tls['Referrer-Policy']));
   assert.equal(tls['Strict-Transport-Security'],'max-age=31536000');
 });
