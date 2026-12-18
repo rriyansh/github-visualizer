@@ -29,7 +29,9 @@ if(binary==='lint'){
 }else if(binary==='build'){
   const index=(await content('public/index.html')).toString('utf8');
   const matches=[...index.matchAll(/(?:src|href)="\/([A-Za-z0-9_.-]+\.(?:css|mjs))" integrity="((?:sha384-[A-Za-z0-9+/]{64})(?: sha384-[A-Za-z0-9+/]{64})?)"/g)];
-  assert.equal(matches.length,5,'The entry module and four local stylesheets must have integrity metadata.');
+  const expectedEntries=['app.mjs','style.css','liquid-glass.css','cloud-photo.css','fonts.css'];
+  if(index.includes('href="/pro-live.css"'))expectedEntries.push('pro-live.css');
+  assert.deepEqual(matches.map(match=>match[1]).sort(),expectedEntries.sort(),'All application entry assets must have integrity metadata.');
   for(const [,file,expected] of matches){
     const hash=createHash('sha384').update(await content('public/'+file)).digest('base64');
     assert.ok(expected.split(' ').includes('sha384-'+hash),'Integrity does not match public/'+file);
