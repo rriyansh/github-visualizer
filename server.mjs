@@ -1,7 +1,11 @@
+import {parseRepositoryInput} from './public/repository-input.mjs';
+import {HttpError,publicError,httpSecurityHeaders} from './http-security.mjs';
+import {createGitHubClient} from './github-client.mjs';
+import {createSiteMetadata} from './site-metadata.mjs';
 import {queryPackageRisk} from './advisory-service.mjs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
-import {createHmac,randomBytes} from 'node:crypto';
+import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {mkdtemp,rm,readdir,stat,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -11,13 +15,12 @@ import {once} from 'node:events';
 const LIMIT=200, DISK=128*1024*1024, SOURCE=256*1024, SHA=/^[a-f0-9]{40}$/;
 const authorKey=randomBytes(32);
 const root=fileURLToPath(new URL('./public/',import.meta.url));
-const err=(status,message)=>Object.assign(new Error(message),{status});
+const err=(status,message)=>new HttpError(status,message);
+const github=createGitHubClient({token:process.env.VISUALIZER_GITHUB_TOKEN});
 export function repoKey(input) {
-  if(typeof input!=='string') throw err(400,'Enter owner/repository.');
-  const bare=input.trim().replace(/\/$/,'');
-  const name=/^https:\/\/github\.com\//i.test(bare)?bare.slice(19).replace(/\.git$/i,''):bare;
-  if(!/^[a-z0-9][a-z0-9-]{0,38}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/i.test(name)) throw err(400,'Enter owner/repository or a public github.com repository URL.');
-  return name.toLowerCase();
+  const value=parseRepositoryInput(input);
+  if(!value)throw err(400,'Enter owner/repository or an HTTPS URL on github.com.');
+  return value.key;
 }
 async function usage(dir) {
   let size=0;
@@ -62,32 +65,6 @@ function git(cwd,args,{signal,cap=12*1024*1024,download=false,progress}={}) {
     });
   });
 }
-async function github(endpoint,signal,maxBytes) {
-  let response;
-  const deadline=AbortSignal.timeout(12000);
-  try{response=await fetch('https://api.github.com'+endpoint,{redirect:'error',
-    signal:signal?AbortSignal.any([signal,deadline]):deadline,
-    headers:{accept:'application/vnd.github+json','user-agent':'Original-GitHub-Visualizer'}});}
-  catch{throw err(502,'Could not reach the GitHub API.');}
-  if(response.status===429||(response.status===403&&response.headers.get('x-ratelimit-remaining')==='0'))
-    throw err(429,'GitHub’s public API rate limit was reached. Try again later.');
-  if(response.status===404)throw err(404,'Public GitHub repository not found.');
-  if(response.status===409)throw err(422,'This repository has no commits yet.');
-  if(!response.ok)throw err(502,'GitHub could not provide repository details.');
-  if(!maxBytes)return response.json();
-  const reader=response.body.getReader(),chunks=[];
-  let size=0;
-  try{
-    for(;;){
-      const {value,done}=await reader.read();
-      if(done)break;
-      size+=value.length;
-      if(size>maxBytes){await reader.cancel();throw err(413,'GitHub branch data exceeds the size limit.');}
-      chunks.push(value);
-    }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  }finally{reader.releaseLock();}
-}
 export async function getMeta(repo,signal,lookup=github){
   const info=await lookup('/repos/'+repoKey(repo),signal);
   if(info.private||info.visibility!=='public')throw err(404,'Only public repositories are supported.');
@@ -96,7 +73,7 @@ export async function getMeta(repo,signal,lookup=github){
   const owner=repoKey(info.owner.login+'/account').split('/')[0];
   const [head,profile]=await Promise.all([
     lookup('/repos/'+canonical+'/commits/'+encodeURIComponent(info.default_branch),signal),
-    lookup('/users/'+owner,signal),
+    lookup('/users/'+owner,signal).catch(()=>({})),
   ]);
   if(!SHA.test(head.sha))throw err(502,'GitHub did not provide a valid branch head.');
   return {repo:info.full_name,description:info.description||'',defaultBranch:info.default_branch,head:head.sha,
@@ -226,15 +203,31 @@ async function importGit(meta,cwd,signal,progress){
   progress('Reading Git history and changed files…');
   return readHistory(cwd,meta.head,{signal,progress});
 }
-const types=new Map([['html','text/html'],['js','text/javascript'],['mjs','text/javascript'],['css','text/css'],['svg','image/svg+xml']]);
-const deniedFiles=new Set();
+const types=new Map([['html','text/html; charset=utf-8'],['js','text/javascript; charset=utf-8'],
+  ['mjs','text/javascript; charset=utf-8'],['css','text/css; charset=utf-8'],['svg','image/svg+xml'],
+  ['png','image/png'],['webmanifest','application/manifest+json; charset=utf-8']]);
 async function body(req,limit=4096){
   if(!/^application\/json(?:;|$)/i.test(req.headers['content-type']||''))throw err(415,'Send an application/json request.');
-  let data='';
-  for await(const chunk of req){data+=chunk.toString();if(data.length>limit)throw err(413,'Request body too large.');}
-  try{return JSON.parse(data);}catch{throw err(400,'Invalid JSON.');}
+  const chunks=[];let size=0;
+  for await(const chunk of req){size+=chunk.length;if(size>limit)throw err(413,'Request body too large.');chunks.push(chunk);}
+  try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));}
+  catch{throw err(400,'Invalid JSON.');}
 }
-export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=queryPackageRisk}={}){
+const localHost=host=>{
+  const match=/^(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?$/.exec(host);
+  return !!match&&(!match[1]||(+match[1]>=1&&+match[1]<=65535));
+};
+export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=queryPackageRisk,
+  publicOrigin=process.env.VISUALIZER_PUBLIC_ORIGIN,publicApi=process.env.VISUALIZER_PUBLIC_API==='1'}={}){
+  const site=createSiteMetadata(publicOrigin), publicHost=site.origin?new URL(site.origin).host:null;
+  const assets=new Map();
+  async function staticAsset(file){
+    if(assets.has(file))return assets.get(file);
+    const value=await readFile(join(root,file)).catch(()=>{throw err(404,'Asset not found.');});
+    const result={value,etag:'"'+createHash('sha256').update(value).digest('base64url')+'"'};
+    assets.set(file,result);
+    return result;
+  }
   const cache=new Map(),metadata=new Map(),active=new Set(),pending=new Set();
   let busy=false,reads=0,branchReads=0,advisoryReads=0,rate=[];
   function remove(path){
@@ -257,31 +250,53 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
   const server=createServer({requestTimeout:20000,headersTimeout:10000},async(req,res)=>{
     const ctrl=new AbortController();active.add(ctrl);
     res.once('close',()=>{active.delete(ctrl);ctrl.abort();});
-    res.setHeader('X-Content-Type-Options','nosniff');
-    res.setHeader('X-Frame-Options','DENY');
-    res.setHeader('Referrer-Policy','no-referrer');
+    const host=req.headers.host||'', onPublic=!!publicHost&&host===publicHost;
+    const applicationOrigin=onPublic?site.origin:'http://'+host;
+    for(const [name,value] of Object.entries(httpSecurityHeaders({
+      structuredDataHash:site.structuredDataHash,publicHttps:onPublic,
+    })))res.setHeader(name,value);
     res.setHeader('Cache-Control','no-store');
     const json=(status,payload)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(payload));};
     try{
-      const host=req.headers.host||'';
-      if(!/^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/.test(host)||
-         req.headers['sec-fetch-site']==='cross-site'||(req.headers.origin&&req.headers.origin!=='http://'+host))
-        throw err(403,'Only same-origin localhost requests are allowed.');
-      if(!req.url?.startsWith('/')||req.url.startsWith('//'))throw err(400,'Invalid request target.');
-      const {pathname,searchParams:q}=new URL(req.url,'http://localhost');
+      if(!localHost(host)&&!onPublic)throw err(403,'Request host is not allowed.');
+      const target=req.url||'', rawPath=target.split('?')[0];
+      if(!target.startsWith('/')||target.startsWith('//')||target.length>16384||/[\u0000-\u0020\\#]/.test(target)||rawPath.includes('%'))
+        throw err(400,'Invalid request target.');
+      const {pathname,searchParams:q,search}=new URL(target,applicationOrigin);
       if(!pathname.startsWith('/api/')){
+        if(!['GET','HEAD'].includes(req.method))throw err(405,'Use GET or HEAD for site files.');
+        if(pathname==='/robots.txt'||pathname==='/sitemap.xml'){
+          const robots=pathname==='/robots.txt', selected=onPublic?site:createSiteMetadata();
+          const value=robots?selected.robotsTxt():selected.sitemapXml();
+          res.writeHead(200,{'Content-Type':robots?'text/plain; charset=utf-8':'application/xml; charset=utf-8',
+            'Cache-Control':'public, max-age=300'});return res.end(value);
+        }
         const file=pathname==='/'?'index.html':pathname.slice(1);
         const type=types.get(file.split('.').at(-1));
-        if(req.method!=='GET'||!type||!/^[a-z0-9_-]+\.(?:html|js|mjs|css|svg)$/i.test(file)||deniedFiles.has(file))throw err(404,'Asset not found.');
-        const data=await readFile(join(root,file)).catch(()=>{throw err(404,'Asset not found.');});
-        res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' https://avatars.githubusercontent.com data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
-        res.writeHead(200,{'Content-Type':type+'; charset=utf-8'});return res.end(data);
+        if(!type||!/^[a-z0-9_-]+\.(?:html|js|mjs|css|svg|png|webmanifest)$/i.test(file))throw err(404,'Asset not found.');
+        const {value,etag}=await staticAsset(file);
+        if(file==='index.html'){
+          const indexable=onPublic&&pathname==='/'&&!search;
+          if(!indexable)res.setHeader('X-Robots-Tag','noindex, follow');
+          const selected=onPublic?site:createSiteMetadata();
+          res.writeHead(200,{'Content-Type':type});
+          return res.end(selected.renderHtml(value.toString('utf8'),{indexable}));
+        }
+        const cacheControl=/\.(?:png|svg)$/i.test(file)?'public, max-age=3600':'public, no-cache';
+        res.setHeader('Cache-Control',cacheControl);res.setHeader('ETag',etag);
+        if((req.headers['if-none-match']||'').split(',').some(part=>part.trim().replace(/^W\//,'')===etag||part.trim()==='*')){
+          res.writeHead(304);return res.end();
+        }
+        res.writeHead(200,{'Content-Type':type,'Content-Length':value.length});return res.end(value);
       }
+      if((onPublic&&!publicApi)||req.headers['sec-fetch-site']==='cross-site'||
+        (req.headers.origin&&req.headers.origin!==applicationOrigin))
+        throw err(403,onPublic&&!publicApi?'This public site is a preview. Run GitHub Visualizer locally to import repositories.':'Only same-origin API requests are allowed.');
       if(req.method==='GET'&&pathname==='/api/version')return json(200,{revision:process.env.VISUALIZER_REVISION||null});
       const now=Date.now();rate=rate.filter(t=>now-t<60000);
       if(rate.length>=120)throw err(429,'Too many local requests. Try again shortly.');rate.push(now);
       if(req.method==='POST'&&pathname==='/api/package-risk'){
-        if(req.headers.origin!=='http://'+host)throw err(403,'Use the Visualizer page to query advisories.');
+        if(req.headers.origin!==applicationOrigin)throw err(403,'Use the Visualizer page to query advisories.');
         if(advisoryReads>=2)throw err(429,'Advisory lookups are busy; retry shortly.');
         advisoryReads++;
         try{
@@ -352,12 +367,21 @@ export function buildServer({lookup=github,importRepo=importGit,advisoryLookup=q
           entry.meta=info;
           if(!res.destroyed&&!res.write(JSON.stringify({type:'result',meta:info,commits:entry.commits,truncated:entry.truncated})+'\n'))
             await once(res,'drain',{signal:ctrl.signal});
-        }catch(e){if(!res.destroyed)res.write(JSON.stringify({type:'error',error:e.status?e.message:'Repository import failed.'})+'\n');}
+        }catch(e){
+          const failure=publicError(e);
+          if(!res.destroyed)res.write(JSON.stringify({type:'error',...failure.body,...(failure.retryAfter?{retryAfter:failure.retryAfter}:{})})+'\n');
+        }
         finally{if(cwd)await remove(cwd);busy=false;res.end();}
         return;
       }
       throw err(404,'Route not found.');
-    }catch(e){if(!res.destroyed&&!res.headersSent)json(e.status||500,{error:e.status?e.message:'Unexpected local server error.'});}
+    }catch(e){
+      if(!res.destroyed&&!res.headersSent){
+        const failure=publicError(e);
+        if(failure.retryAfter)res.setHeader('Retry-After',String(failure.retryAfter));
+        json(failure.status,failure.body);
+      }
+    }
   });
   server.on('close',()=>{for(const ctrl of active)ctrl.abort();for(const key of cache.keys())expire(key);});
   server.dispose=async()=>{for(const ctrl of active)ctrl.abort();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await Promise.all(pending);};
